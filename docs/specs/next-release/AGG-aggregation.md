@@ -601,9 +601,8 @@ chart instead of four weekly ones.
   and ends at the end of the unit that contains the newest one — the oldest entry's local
   midnight for Day; the 7-day block (counted back from the end of the newest entry's day) that
   contains the oldest entry for Week, so every block is whole; the first of the oldest entry's
-  month through the end of the newest entry's month for Month. *(Assumed: the review asked
-  this together with the short-bucket question and only the latter was answered — README
-  P-28.)*
+  month through the end of the newest entry's month for Month. *(Confirmed by the
+  owner, 2026-12-31 — README P-28.)*
 - **Bucket ceilings** (performance and legibility — README R13): at most 400 buckets on a line
   chart and 120 on a bar chart. If the chosen unit would exceed that (possible on *All*), the
   processor uses the next coarser unit, and the caption reports the unit actually used.
@@ -704,7 +703,7 @@ AGG-01. Independent of AGG-02/03.
 
 ### 10. Open questions / product decisions
 P-14 is decided: build it. Decided 2026-11-16: a short oldest bucket (Year + Week) is
-acceptable. On its default — P-28: the *All* range with an explicit unit is calendar-aligned
+acceptable. Decided 2026-12-31 — P-28: the *All* range with an explicit unit is calendar-aligned
 to the data's span, as §3 describes.
 
 ### 11. Acceptance criteria
