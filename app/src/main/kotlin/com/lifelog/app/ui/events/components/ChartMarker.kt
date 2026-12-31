@@ -83,6 +83,8 @@ private class ChartMarkerValueFormatter(
     private val sharedUnit = data.series.map { it.unit }.distinct().singleOrNull()
         ?.takeIf { it.isNotBlank() }
 
+    private val withYear = ChartCaptions.spansOverAYear(data.bucketEdges)
+
     override fun format(
         context: CartesianDrawingContext,
         targets: List<CartesianMarker.Target>
@@ -99,7 +101,9 @@ private class ChartMarkerValueFormatter(
         val start = data.bucketEdges.getOrNull(bucketIndex)
         val end = data.bucketEdges.getOrNull(bucketIndex + 1)
         if (start != null && end != null) {
-            builder.append(ChartCaptions.bucketLabel(data.aggregation.unit, start, end))
+            builder.append(
+                ChartCaptions.bucketLabel(data.aggregation.unit, start, end, withYear = withYear)
+            )
             ChartCaptions.entryCountLabel(rows.map { (point) -> point.entryCount })
                 ?.let { builder.append(" · $it") }
             builder.append("\n")

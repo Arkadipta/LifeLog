@@ -640,7 +640,38 @@ chart instead of four weekly ones.
   window.
 - `ChartConfigSheet`: a chip row under Aggregation, filtered by the selected range.
 - `ChartTickGenerator` is already span- and count-adaptive; `columnThickness`
-  (`CartesianChartContent.kt:176`) already thins bars as buckets multiply.
+  (`CartesianChartContent.kt:176`) already thins bars as buckets multiply. *(Both fell short on
+  the new grids; see below.)*
+
+**As built (2026-12-31)** — what the design above did not settle, or had wrong:
+- **Bars.** The chart is scaled to its card, so Vico's 32 dp gap between buckets left bars a
+  sixth of their slot — a hairline at 29 buckets and up. Past 27 buckets, the most Automatic
+  makes, the gaps are 3 dp between buckets and 1 dp inside one, and bars are plain rectangles
+  (see the measurement). Charts of 27 buckets or fewer are drawn as before.
+- **Ticks.** Week + Hour put its ticks on arbitrary hours ("Mon 12:30"), too long for the axis.
+  Hourly buckets over more than two days are now ticked at the start of a day ("Mon 28").
+- **Years in the marker.** Day and Week buckets on *All* can now span more than a year; the
+  marker then names the year (`ChartCaptions.spansOverAYear`).
+- **Past the coarsest unit.** Month is the last unit to fall back to. A history that needs more
+  than 120 (bar) or 400 (line) months is grouped automatically, so the ceiling always holds.
+- **Editor.** The row is always shown for line and bar charts, with *Automatic* alone where
+  there is no choice. A pick the selected range does not offer is remembered while the sheet is
+  open and saved as Automatic.
+- `RAW_POINT_MARKER_LIMIT` (60) lives in `CartesianChartContent.kt`; AGG-02 reuses it.
+
+**Measurement** (software-rendered emulator, one APK, the same entries per pair; median frame
+time in ms, p50 / p95):
+
+| Scenario | Automatic | Chosen unit |
+|---|---|---|
+| Line, Year + Day (365 points): scroll the carousel | 57 / 77 | 48 / 81 |
+| Line, Year + Day: drag the marker | 40 / 53 | 42 / 53 |
+| Bar, All + Day (120 bars): scroll the carousel, rounded bars | 53 / 77 | 57 / 73 |
+| Bar, 120 bars: drag the marker, rounded bars | 38 / 48 | 48 / 61 |
+| Bar, 120 bars: drag the marker, rectangles (shipped) | 40 / 53 | 38 / 48 |
+
+Opening the screen skipped 0–33 frames in both, with no pattern. The ceilings stay at 400 and
+120.
 
 ### 5. Data model / persistence changes
 No schema change; one optional key in chart JSON.
@@ -677,8 +708,8 @@ acceptable. On its default — P-28: the *All* range with an explicit unit is ca
 to the data's span, as §3 describes.
 
 ### 11. Acceptance criteria
-- [ ] Each offered combination produces calendar-aligned, contiguous buckets over the unchanged window; on *All*, over the data's own span with no entry left out.
-- [ ] The clipped oldest bucket of Year + Week is labelled with its true range in the marker.
-- [ ] Automatic is byte-for-byte today's behaviour (existing tests untouched and green).
-- [ ] The caption always names the unit actually used.
-- [ ] Bucket ceilings are enforced and were checked against the performance harness.
+- [x] Each offered combination produces calendar-aligned, contiguous buckets over the unchanged window; on *All*, over the data's own span with no entry left out.
+- [x] The clipped oldest bucket of Year + Week is labelled with its true range in the marker.
+- [x] Automatic is byte-for-byte today's behaviour (existing tests untouched and green).
+- [x] The caption always names the unit actually used.
+- [x] Bucket ceilings are enforced and were checked against the performance harness.

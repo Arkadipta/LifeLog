@@ -40,8 +40,20 @@ import com.patrykandpatrick.vico.core.cartesian.layer.ColumnCartesianLayer
 import com.patrykandpatrick.vico.core.cartesian.layer.LineCartesianLayer
 import com.patrykandpatrick.vico.core.common.data.ExtraStore
 import com.patrykandpatrick.vico.core.common.shape.CorneredShape
+import com.patrykandpatrick.vico.core.common.shape.Shape
 import java.util.Locale
 import kotlin.math.roundToInt
+
+/** A series with more points than this is drawn as a bare line: its markers would run together. */
+private const val RAW_POINT_MARKER_LIMIT = 60
+
+/**
+ * The most buckets automatic grouping makes. The chart is scaled to fit its card,
+ * and with Vico's default gaps (32 dp between buckets, 8 dp inside one) bars get a
+ * sixth of the width: past this many, a hairline. Denser charts close the gaps,
+ * and draw plain rectangles: 120 rounded bars made dragging the marker slower.
+ */
+private const val MAX_AUTOMATIC_BUCKETS = 27
 
 @Composable
 fun CartesianChartContent(data: ChartData.Cartesian, eventAccentColor: Color, modifier: Modifier = Modifier) {
@@ -74,6 +86,7 @@ fun CartesianChartContent(data: ChartData.Cartesian, eventAccentColor: Color, mo
 
     val seriesColors = resolveSeriesColors(data.series, eventAccentColor)
     val bucketCount = data.bucketTimestamps.size
+    val denseBars = bucketCount > MAX_AUTOMATIC_BUCKETS
     // Line charts fit the y-axis to the data (across all series) so variation
     // is visible; bar charts keep auto scaling, which anchors them at zero.
     val yScale = remember(data) {
@@ -104,18 +117,23 @@ fun CartesianChartContent(data: ChartData.Cartesian, eventAccentColor: Color, mo
                         rememberLineComponent(
                             color = color,
                             thickness = columnThickness(bucketCount, data.series.size),
-                            shape = CorneredShape.rounded(25)
+                            shape = if (denseBars) Shape.Rectangle else CorneredShape.rounded(25)
                         )
                     }
                 ),
+                columnCollectionSpacing = if (denseBars) 3.dp else 32.dp,
+                mergeMode = remember(denseBars) {
+                    { ColumnCartesianLayer.MergeMode.Grouped(columnSpacingDp = if (denseBars) 1f else 8f) }
+                },
                 rangeProvider = rangeProvider
             )
             else -> rememberLineCartesianLayer(
                 lineProvider = LineCartesianLayer.LineProvider.series(
-                    seriesColors.map { color ->
+                    seriesColors.mapIndexed { i, color ->
                         LineCartesianLayer.rememberLine(
                             fill = LineCartesianLayer.LineFill.single(fill(color)),
-                            pointProvider = LineCartesianLayer.PointProvider.single(
+                            pointProvider = if (data.series[i].points.size > RAW_POINT_MARKER_LIMIT) null
+                            else LineCartesianLayer.PointProvider.single(
                                 LineCartesianLayer.point(
                                     rememberShapeComponent(color = color, shape = CorneredShape.rounded(50)),
                                     4.dp

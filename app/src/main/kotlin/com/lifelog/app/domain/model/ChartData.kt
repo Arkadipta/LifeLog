@@ -1,6 +1,12 @@
 package com.lifelog.app.domain.model
 
-/** The time unit a chart's buckets cover. */
+import kotlinx.serialization.Serializable
+
+/**
+ * The time unit a chart's buckets cover. Stored charts name these constants
+ * ([ChartConfig.bucketUnit]), so they must not be renamed.
+ */
+@Serializable
 enum class BucketUnit {
     HOUR,
     DAY,

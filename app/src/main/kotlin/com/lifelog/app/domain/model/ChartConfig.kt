@@ -20,5 +20,11 @@ data class ChartConfig(
     val createdAt: Long = System.currentTimeMillis(),
     val aggregation: AggregationStrategy = AggregationStrategy.MEAN,
     /** When false, field units are omitted from legends, markers, and totals. */
-    val showUnits: Boolean = true
+    val showUnits: Boolean = true,
+    /**
+     * Bucket size chosen for a line or bar chart. Null means Automatic: the time
+     * range decides. That default is what every chart stored without the key
+     * means, so it can never change.
+     */
+    val bucketUnit: BucketUnit? = null
 )

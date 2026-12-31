@@ -4,6 +4,7 @@ import com.lifelog.app.data.db.entity.ChartConfigEntity
 import com.lifelog.app.data.db.entity.EventEntryEntity
 import com.lifelog.app.data.db.entity.EventFieldEntity
 import com.lifelog.app.data.db.entity.ReminderEntity
+import com.lifelog.app.domain.model.BucketUnit
 import com.lifelog.app.domain.model.ChartType
 import com.lifelog.app.domain.model.DeliveryType
 import com.lifelog.app.domain.model.FieldType
@@ -12,6 +13,7 @@ import com.lifelog.app.domain.model.RecurrenceRule
 import com.lifelog.app.domain.model.StoredChartConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -163,6 +165,24 @@ class MappersDecodeTest {
             StoredChartConfig.Unreadable("row-id"),
             chartEntity("""{"type":"SPIDER","numericFieldIds":[]}""").toDomain()
         )
+    }
+
+    @Test
+    fun `a chart stored without a bucket unit groups automatically and stays that way`() {
+        val stored = chartEntity("""{"type":"LINE","numericFieldIds":[4]}""").toDomain()
+        val config = (stored as StoredChartConfig.Readable).config
+        assertNull(config.bucketUnit)
+        assertFalse(config.toEntity().configJson.contains("bucketUnit"))
+    }
+
+    @Test
+    fun `a chosen bucket unit survives the round trip`() {
+        val stored = chartEntity(
+            """{"type":"LINE","numericFieldIds":[4],"bucketUnit":"CALENDAR_MONTH"}"""
+        ).toDomain()
+        val config = (stored as StoredChartConfig.Readable).config
+        assertEquals(BucketUnit.CALENDAR_MONTH, config.bucketUnit)
+        assertEquals(stored, config.toEntity().toDomain())
     }
 
     // ── ReminderEntity (pre-existing fallbacks, pinned as part of the policy) ─

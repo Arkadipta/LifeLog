@@ -137,4 +137,15 @@ class ChartTickGeneratorTest {
         assertTrue("expected at least 5 ticks, got ${ticks.size}", ticks.size >= 5)
         assertDistinct(ticks.map { it.label })
     }
+
+    @Test
+    fun `hourly buckets over a week are ticked at the start of a day`() {
+        val firstHour = at(2026, Calendar.MAY, 14, 0, 30)
+        val timestamps = (0 until 7 * 24).map { firstHour + it * HOUR }
+
+        val ticks = generate(timestamps)
+        assertEquals(listOf(0, 48, 96, 144), ticks.map { it.bucketIndex })
+        assertEquals(listOf("Thu 14", "Sat 16", "Mon 18", "Wed 20"), ticks.map { it.label })
+        assertEquals(4, generate(timestamps, maxTicks = 6).size)
+    }
 }

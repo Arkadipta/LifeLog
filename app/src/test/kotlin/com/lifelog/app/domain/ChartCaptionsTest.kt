@@ -216,4 +216,58 @@ class ChartCaptionsTest {
             ChartCaptions.editorExplanation(ChartType.PIE, TimeRange.ALL, AggregationStrategy.MEAN)
         )
     }
+
+    // ── Chosen bucket size (AGG-04) ───────────────────────────────────────────
+
+    @Test
+    fun `editor explains a chosen bucket size`() {
+        fun explain(range: TimeRange, unit: BucketUnit?) = ChartCaptions.editorExplanation(
+            ChartType.LINE, range, AggregationStrategy.MEAN, unit
+        )
+
+        assertEquals(
+            "Entries are grouped into daily buckets; each point is the average of its bucket.",
+            explain(TimeRange.MONTH, BucketUnit.DAY)
+        )
+        assertEquals(
+            "Entries are grouped into weekly buckets, or longer ones if there is too much " +
+                "history; each point is the average of its bucket.",
+            explain(TimeRange.ALL, BucketUnit.WEEK)
+        )
+        assertEquals(
+            ChartCaptions.editorExplanation(ChartType.LINE, TimeRange.YEAR, AggregationStrategy.MEAN),
+            explain(TimeRange.YEAR, null)
+        )
+    }
+
+    @Test
+    fun `labels name the year on request`() {
+        fun midnight(year: Int, month: Int, day: Int) =
+            Calendar.getInstance().apply { clear(); set(year, month, day) }.timeInMillis
+        val start = midnight(2026, Calendar.MAY, 4)
+
+        assertEquals(
+            "Mon, May 4, 2026",
+            ChartCaptions.bucketLabel(
+                BucketUnit.DAY, start, midnight(2026, Calendar.MAY, 5), Locale.US, withYear = true
+            )
+        )
+        assertEquals(
+            "May 4 – May 10, 2026",
+            ChartCaptions.bucketLabel(
+                BucketUnit.WEEK, start, midnight(2026, Calendar.MAY, 11), Locale.US, withYear = true
+            )
+        )
+        assertEquals(false, ChartCaptions.spansOverAYear(listOf(start, midnight(2027, Calendar.MAY, 4))))
+        assertEquals(true, ChartCaptions.spansOverAYear(listOf(start, midnight(2027, Calendar.MAY, 5))))
+    }
+
+    @Test
+    fun `bucket size choices are named`() {
+        val offered = listOf(null) + ChartDataProcessor.bucketUnitOptions(ChartType.LINE, TimeRange.ALL)
+        assertEquals(
+            listOf("Automatic", "Day", "Week", "Month"),
+            offered.map(ChartCaptions::bucketUnitName)
+        )
+    }
 }

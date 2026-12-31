@@ -255,7 +255,7 @@ honour the first; each spec's §7 says how):
 | **AGG-01** | Aggregation disclosure | — | none | ✅ 2026-12-31 |
 | **AGG-02** | All-points mode for line charts *(opens with a performance gate; shelved if it fails)* | AGG-01 | none (`ChartConfig` JSON field) | ⬜ |
 | **AGG-03** | Automatic aggregation with a global threshold *(shelved together with AGG-02)* | AGG-02 | none (DataStore key) | ⬜ |
-| **AGG-04** | User-selectable bucket size | AGG-01 | none (`ChartConfig` JSON field) | ⬜ |
+| **AGG-04** | User-selectable bucket size | AGG-01 | none (`ChartConfig` JSON field) | ✅ 2026-12-31 |
 | **CAL-01** | Calendar-sync persistence | FND-01 | new tables `calendar_sync_configs`, `calendar_links` (links carry a `revision`) | ⬜ |
 | **CAL-02** | Calendar layer *(opens with a provider check on a real account)* | — | none | ⬜ |
 | **CAL-03** | Sync engine | CAL-01, CAL-02 | none | ⬜ |
