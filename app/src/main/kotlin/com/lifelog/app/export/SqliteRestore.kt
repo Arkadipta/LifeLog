@@ -30,8 +30,8 @@ import java.io.IOException
  *  2. **Apply** (next process start): [applyStagedRestoreIfPresent] first opens
  *     the staged copy through Room, which migrates it to the current schema and
  *     validates the result, and only then swaps it over the live database
- *     *before* the app opens that — keeping a rollback copy so a failed swap
- *     never destroys existing data.
+ *     *before* the app opens that. [DatabaseSwap] keeps the previous database
+ *     until the swap is complete, so a failed one never destroys existing data.
  *
  * The two-phase design is what guarantees the "current database must remain
  * untouched if any validation or restore step fails" requirement.
@@ -44,7 +44,10 @@ object SqliteRestore {
     private const val CURRENT_SCHEMA_VERSION = LifeLogDatabase.SCHEMA_VERSION
 
     private const val STAGED_DB_NAME = "restore_staged.db"
-    private const val ROLLBACK_DB_NAME = "restore_rollback.db"
+
+    // Not the "restore_rollback.db" of 1.0: that build could leave a truncated copy there,
+    // and a file under this name is trusted to be the whole previous database.
+    private const val PREVIOUS_DB_NAME = "restore_previous.db"
     private const val OUTCOME_FILE_NAME = "restore_outcome.json"
 
     private const val PREVIOUS_DATA_KEPT =
@@ -203,16 +206,6 @@ object SqliteRestore {
             if (c.moveToFirst()) c.getInt(0) else 0
         }
 
-    /**
-     * Delete this SQLite file together with its sidecars. Validation opens files
-     * read-only, which can still spawn -wal/-shm next to them, so plain delete()
-     * would leak those siblings.
-     */
-    private fun File.deleteWithSidecars() {
-        delete()
-        deleteSqliteSidecars()
-    }
-
     // ── Apply (startup) ─────────────────────────────────────────────────────────
 
     /** True if a validated restore is waiting to be applied on next launch. */
@@ -223,19 +216,24 @@ object SqliteRestore {
      * from [com.lifelog.app.LifeLogApp.onCreate] before Room opens the database.
      *
      * The staged file must first open through Room; if it does not, it is discarded
-     * and the live database is not touched. The live database is then backed up and
-     * restored if the swap fails, so an interrupted or failing restore never leaves
-     * the app without its data.
+     * and the live database is not touched. The swap itself is undone if it fails, and
+     * if the process died during one, this puts the live database back before trying
+     * again — so an interrupted or failing restore never leaves the app without its data.
      *
      * @return true if a restore was applied successfully (so callers can re-arm
      *   alarms / refresh derived state for the freshly restored data).
      */
     fun applyStagedRestoreIfPresent(context: Context): Boolean {
         val staged = stagedFile(context)
-        if (!staged.exists()) return false
+        val swap = DatabaseSwap(
+            live = context.getDatabasePath(LifeLogDatabase.DATABASE_NAME),
+            staged = staged,
+            previous = File(context.filesDir, PREVIOUS_DB_NAME)
+        )
 
-        val live = context.getDatabasePath(LifeLogDatabase.DATABASE_NAME)
-        val rollback = File(context.filesDir, ROLLBACK_DB_NAME)
+        // First finish or undo a swap that an earlier process did not live to complete.
+        if (!swap.trySettle()) return false
+        if (!staged.exists()) return false
 
         // Re-validate immediately before the destructive swap.
         val counts = when (val validation = validate(staged)) {
@@ -249,8 +247,6 @@ object SqliteRestore {
         }
 
         // Prove this build can open the file while the live database is still in place.
-        // Kept out of the swap's try below: its handler writes the rollback copy over the
-        // live file, and nothing here has touched the live file.
         try {
             openThroughRoom(context, staged)
         } catch (e: Exception) {
@@ -260,30 +256,27 @@ object SqliteRestore {
             return false
         }
 
-        return try {
-            live.parentFile?.mkdirs()
-            if (live.exists()) live.copyTo(rollback, overwrite = true)
-
-            // Stale WAL/SHM sidecars belong to the OLD database; replaying them
-            // onto the restored file would corrupt it, so they must be removed.
-            live.deleteSqliteSidecars()
-
-            staged.copyTo(live, overwrite = true)
-
-            staged.deleteWithSidecars()
-            rollback.deleteWithSidecars()
-            writeOutcome(context, Outcome.success(counts))
-            Log.i(TAG, "Database restore applied.")
-            true
+        try {
+            swap.replaceLive()
         } catch (e: Exception) {
-            Log.e(TAG, "Restore failed; rolling back to previous database.", e)
-            runCatching { if (rollback.exists()) rollback.copyTo(live, overwrite = true) }
+            Log.e(TAG, "Restore failed; putting the previous database back.", e)
+            // If even that fails, leave every file where it is: the staged file is what tells
+            // the next launch that the previous database still has to be put back.
+            if (!swap.trySettle()) return false
             staged.deleteWithSidecars()
-            rollback.deleteWithSidecars()
             writeOutcome(context, Outcome.failure(PREVIOUS_DATA_KEPT))
-            false
+            return false
         }
+        swap.trySettle()
+        writeOutcome(context, Outcome.success(counts))
+        Log.i(TAG, "Database restore applied.")
+        return true
     }
+
+    private fun DatabaseSwap.trySettle(): Boolean =
+        runCatching { settle() }
+            .onFailure { Log.e(TAG, "Could not put the previous database back.", it) }
+            .isSuccess
 
     /**
      * Open [file] the way the app will open the live database, leaving it migrated to the
@@ -359,6 +352,16 @@ object SqliteRestore {
         }
         Runtime.getRuntime().exit(0)
     }
+}
+
+/**
+ * Delete this SQLite file together with its sidecars. Validation opens files
+ * read-only, which can still spawn -wal/-shm next to them, so plain delete()
+ * would leak those siblings.
+ */
+internal fun File.deleteWithSidecars() {
+    delete()
+    deleteSqliteSidecars()
 }
 
 /**

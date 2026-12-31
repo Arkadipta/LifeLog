@@ -113,3 +113,85 @@ P-15 — confirm the fix is wanted as specified. No alternative behaviour is pro
 - [ ] Editing an event leaves `createdAt` unchanged (test + emulator repro).
 - [ ] `saveEventType` no longer performs a full-row update of `event_types`.
 - [ ] New-event creation and field replacement behave as before; unit and instrumented suites green.
+
+---
+
+## ADH-02 — A failed or interrupted restore must not damage the live database
+
+*Found while implementing FND-01; requested by the owner 2026-12-31.*
+
+### 1. Objective
+The step of a restore that swaps the files must leave the user with either the complete old
+database or the complete new one, whatever fails and whenever the process dies.
+
+### 2. Current implementation
+As of `610a59c`, `SqliteRestore.applyStagedRestoreIfPresent` swaps by copying: live → rollback
+file, delete the live sidecars, staged → live. Its error handler copies the rollback file back
+over the live one. Three faults:
+- **A truncated rollback replaces good data.** If the first copy fails half-way (a full disk),
+  the live file is still whole — and the handler overwrites it with the partial copy.
+- **The rollback is missing recent changes.** Only the main file is copied. Room runs in WAL
+  mode and the restart ends the process without folding the log in, so the latest changes are
+  often only in `lifelog.db-wal`, which is then deleted.
+- **Dying mid-copy leaves a partial live file.** The next start copies that partial file over
+  the rollback before trying again.
+
+### 3. Required behaviour
+- If the swap fails, the live database — main file and log — is exactly what it was, the staged
+  file is discarded, and the user sees "The restore could not be completed. Your previous data
+  was kept."
+- If the process dies during the swap, the next start puts the live database back and tries the
+  restore again; if the staged file has become unusable, the old data is still there.
+- If putting the old database back fails too, nothing is deleted, and the next start tries again.
+- A restore that succeeds behaves as before.
+- Edge cases: no live database yet; the process dying while the old database is being put back;
+  an empty live database created by Room in the meantime (replaced by the old one).
+
+### 4. Technical design
+- `export/DatabaseSwap.kt` (new; plain `java.io`/`java.nio`, JVM-testable). It copies nothing:
+  the live database is renamed aside and the staged file renamed into its place. A rename is
+  atomic and needs no free space, so no step can leave a partial file.
+  - `replaceLive()`: logs aside, then the main file, then staged → live. The last rename
+    consumes the staged file and is the commit point.
+  - `settle()`: staged file still there → put the main file back, then the logs; staged file
+    gone → delete the previous database. The error handler and the next start both call it, and
+    it can be repeated after being interrupted.
+  - The order of the renames is what lets `settle()` tell whose sidecars it is looking at.
+- `applyStagedRestoreIfPresent` settles first, then validates, pre-opens (FND-01) and swaps.
+- The set-aside file is `restore_previous.db`, not the old `restore_rollback.db`: a 1.0 build
+  could leave a truncated file under the old name, and the new code trusts what it finds.
+
+### 5. Data model / persistence changes
+None.
+
+### 6. UI/UX changes
+None.
+
+### 7. Interactions with existing functionality
+- **FND-01**: the pre-open is unchanged and still runs before the swap; its §4.6 remark about
+  the rollback copy is superseded by this spec.
+- **Android backup**: `restore_previous.db` is in `filesDir`, which the backup rules leave out.
+- `ImportEngine` (staging) and the restart are unchanged.
+
+### 8. Testing requirements
+- JVM `DatabaseSwapTest`: stop the swap before each rename, and the undo before each rename,
+  with no log, a `-wal` and a `-journal`; the old database is complete afterwards.
+- Instrumented `SqliteRestoreApplyTest`: with a change that exists only in the live WAL, a
+  failed swap keeps it; an interrupted swap completes on the next start; an interrupted swap
+  whose staged file became unusable is undone.
+- Mutation checks: main file aside first; logs put back first; the log not kept; another
+  database's sidecars kept; no settle at the start → each fails a test.
+- Emulator: a normal restore, and one with the disk full.
+
+### 9. Dependencies
+FND-01.
+
+### 10. Open questions / product decisions
+None.
+
+### 11. Acceptance criteria
+- [x] No file is copied during the swap.
+- [x] A swap stopped at any rename, and an undo stopped at any rename, ends with the complete old database.
+- [x] Changes that exist only in the live WAL survive a failed swap.
+- [x] An interrupted swap is completed or undone on the next start.
+- [x] Unit and instrumented suites green.

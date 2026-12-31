@@ -190,7 +190,8 @@ open.
      under `context.getDatabasePath(STAGED_DB_NAME)` instead.) Either way the probe must never
      be given `LifeLogDatabase.DATABASE_NAME`.
    - The rollback copy keeps its present job (a failed file copy). It no longer has to cover a
-     failed open, because a file that fails to open is never copied.
+     failed open, because a file that fails to open is never copied. *(Superseded by ADH-02,
+     which replaces the copies with renames.)*
 7. **`SqliteRestoreValidateTest`**: `createDbFile` gains an `identityHash: String?` parameter
    and writes `room_master_table` when it is non-null (default: the hash for the version it
    is asked to create).

@@ -21,6 +21,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.io.IOException
 
 /**
  * Pins [SqliteRestore.applyStagedRestoreIfPresent]: a staged file replaces the live database
@@ -106,6 +107,47 @@ class SqliteRestoreApplyTest {
         assertThrows(Exception::class.java) { SqliteRestore.openThroughRoom(context, lost) }
     }
 
+    /** The live database's latest change is still in its write-ahead log. */
+    @Test
+    fun failedSwap_keepsChangesThatAreOnlyInTheLog() {
+        leaveAChangeInTheLiveLog()
+        stageSeededBackup()
+
+        val swap = swapThatStopsBeforeTheStagedFileMoves()
+        assertThrows(IOException::class.java) { swap.replaceLive() }
+        assertFalse(live.exists())
+        swap.settle()
+
+        openRaw(live) { assertEquals(2, it.count("event_types")) }
+    }
+
+    @Test
+    fun swapInterruptedByProcessDeath_isCompletedOnTheNextStart() {
+        leaveAChangeInTheLiveLog()
+        stageSeededBackup()
+        assertThrows(IOException::class.java) { swapThatStopsBeforeTheStagedFileMoves().replaceLive() }
+
+        assertTrue(SqliteRestore.applyStagedRestoreIfPresent(context))
+
+        openRaw(live) { assertEquals(3, it.count("event_entries")) }
+        assertTrue(SqliteRestore.consumeOutcome(context)!!.success)
+        assertNoLeftovers()
+    }
+
+    @Test
+    fun swapInterruptedByProcessDeath_isUndoneIfTheStagedFileTurnsOutUnusable() {
+        leaveAChangeInTheLiveLog()
+        stageSeededBackup()
+        assertThrows(IOException::class.java) { swapThatStopsBeforeTheStagedFileMoves().replaceLive() }
+        staged.writeText("no longer a database")
+
+        assertFalse(SqliteRestore.applyStagedRestoreIfPresent(context))
+
+        openRaw(live) { assertEquals(2, it.count("event_types")) }
+        assertFalse(SqliteRestore.consumeOutcome(context)!!.success)
+        assertNoLeftovers()
+    }
+
     @Test
     fun nothingStaged_doesNothing() {
         assertFalse(SqliteRestore.applyStagedRestoreIfPresent(context))
@@ -113,6 +155,30 @@ class SqliteRestoreApplyTest {
     }
 
     // ── Fixtures ──────────────────────────────────────────────────────────────
+
+    /** Put a second event in the live database as a killed process leaves it: WAL not folded in. */
+    private fun leaveAChangeInTheLiveLog() {
+        val copy = File(root, "copy.db")
+        withRoom(live) { db ->
+            db.execSQL(INSERT_LIVE_EVENT.replace("99", "100"))
+            live.copyTo(copy)
+            File("$live-wal").copyTo(File("$copy-wal"))
+        }
+        live.deleteWithSidecars()
+        copy.copyTo(live)
+        File("$copy-wal").copyTo(File("$live-wal"))
+        assertTrue(File("$live-wal").length() > 0)
+    }
+
+    private fun swapThatStopsBeforeTheStagedFileMoves() = DatabaseSwap(
+        live = live,
+        staged = staged,
+        previous = File(context.filesDir, "restore_previous.db"),
+        move = { from, to ->
+            if (from == staged) throw IOException("stopped")
+            if (!from.renameTo(to)) throw IOException("could not move $from")
+        }
+    )
 
     private fun stageSeededBackup() {
         createDatabase(staged) { seedV1(it) }

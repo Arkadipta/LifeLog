@@ -32,7 +32,7 @@ session continues the first.
 | [ARC-archiving.md](ARC-archiving.md) | Shared ARC design, ARC-01 and ARC-03 (ARC-02 and ARC-04 are withdrawn) |
 | [AGG-aggregation.md](AGG-aggregation.md) | Shared AGG design, AGG-01 … AGG-04 |
 | [CAL-calendar-sync.md](CAL-calendar-sync.md) | Shared CAL design, CAL-01 … CAL-06 |
-| [ADH-adhoc.md](ADH-adhoc.md) | Template for small tasks + ADH-01 |
+| [ADH-adhoc.md](ADH-adhoc.md) | Template for small tasks + ADH-01, ADH-02 |
 
 **Path convention.** Source paths are relative to `app/src/main/kotlin/com/lifelog/app/` unless
 they start with `app/` or `gradle/`. Line numbers are as of the baseline commit and will drift;
@@ -236,6 +236,7 @@ honour the first; each spec's §7 says how):
 |---|---|---|---|---|
 | **FND-01** | Room migration harness and restore hardening | — | none (infrastructure) | ✅ 2026-12-31 |
 | **ADH-01** | Event edits must not rewrite `createdAt` (targeted update) | — | none | ⬜ |
+| **ADH-02** | A failed or interrupted restore must not damage the live database | FND-01 | none | ✅ 2026-12-31 |
 | **CF-01** | Expression parser | — | none | ⬜ |
 | **CF-02** | Evaluator and dependency resolution (pointwise) | CF-01 | none | ⬜ |
 | **CF-03** | Computed-field persistence and model | FND-01 | `event_fields.computedSpecJson` | ⬜ |
@@ -262,7 +263,7 @@ honour the first; each spec's §7 says how):
 | **CAL-05** | Per-event calendar settings | CAL-04 | none | ⬜ |
 | **CAL-06** | Re-push all | CAL-04 | none | ⬜ |
 
-24 active specifications (27 written, 3 withdrawn — ids are never reused). New small tasks are appended to [ADH-adhoc.md](ADH-adhoc.md) as `ADH-02`,
+25 active specifications (28 written, 3 withdrawn — ids are never reused). New small tasks are appended to [ADH-adhoc.md](ADH-adhoc.md) as `ADH-02`,
 `ADH-03`, … and to this table; they never renumber the feature groups.
 
 ---
