@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Specification only. Nothing in this folder is implemented. |
+| **Status** | In implementation, one specification per commit. §3 tracks what has landed. |
 | **Baseline** | `main` @ `b16dda8` (merge of PR #60, the audit fixes). The specs were written against `audit-fixes` @ `b31d8a9`; the merge produced an identical tree, so every file and line reference still holds. |
 | **Written** | 2026-10-04, from a full read of the code at the baseline commit. |
 | **Revised** | 2026-10-10, with the owner's decisions (§6): entry archiving and the long-press menu withdrawn; event archiving moved to Event Detail's overflow menu; formula editor settled; all-points/auto aggregation made conditional on a performance gate; bucket-size selection confirmed. The same day: **calendar sync (CAL-01 … CAL-06) added**, after a viability review and the owner's answers to its six questions (P-17 … P-22). |
@@ -234,7 +234,7 @@ honour the first; each spec's §7 says how):
 
 | ID | Title | Depends on | Schema | Status |
 |---|---|---|---|---|
-| **FND-01** | Room migration harness and restore hardening | — | none (infrastructure) | ⬜ |
+| **FND-01** | Room migration harness and restore hardening | — | none (infrastructure) | ✅ 2026-12-31 |
 | **ADH-01** | Event edits must not rewrite `createdAt` (targeted update) | — | none | ⬜ |
 | **CF-01** | Expression parser | — | none | ⬜ |
 | **CF-02** | Evaluator and dependency resolution (pointwise) | CF-01 | none | ⬜ |

@@ -5,11 +5,17 @@ import android.content.Intent
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import android.util.Log
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
+import com.lifelog.app.data.db.ALL_MIGRATIONS
+import com.lifelog.app.data.db.KNOWN_SCHEMA_HASHES
 import com.lifelog.app.data.db.LifeLogDatabase
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.DataInputStream
 import java.io.File
+import java.io.IOException
 
 /**
  * Full-database restore from a previously exported SQLite file.
@@ -21,9 +27,11 @@ import java.io.File
  *  1. **Stage** (app running): the picked file is validated and, only if valid,
  *     copied to [STAGED_DB_NAME] in internal storage. The live database is left
  *     completely untouched. See [ImportEngine.restoreFromSqlite].
- *  2. **Apply** (next process start): [applyStagedRestoreIfPresent] swaps the
- *     staged file over the live database *before* Room opens it, keeping a
- *     rollback copy so a failed swap never destroys existing data.
+ *  2. **Apply** (next process start): [applyStagedRestoreIfPresent] first opens
+ *     the staged copy through Room, which migrates it to the current schema and
+ *     validates the result, and only then swaps it over the live database
+ *     *before* the app opens that — keeping a rollback copy so a failed swap
+ *     never destroys existing data.
  *
  * The two-phase design is what guarantees the "current database must remain
  * untouched if any validation or restore step fails" requirement.
@@ -38,6 +46,9 @@ object SqliteRestore {
     private const val STAGED_DB_NAME = "restore_staged.db"
     private const val ROLLBACK_DB_NAME = "restore_rollback.db"
     private const val OUTCOME_FILE_NAME = "restore_outcome.json"
+
+    private const val PREVIOUS_DATA_KEPT =
+        "The restore could not be completed. Your previous data was kept."
 
     /** ASCII prefix that opens the 16-byte header of every SQLite 3 file. */
     private val SQLITE_MAGIC = "SQLite format 3".toByteArray(Charsets.US_ASCII)
@@ -85,7 +96,7 @@ object SqliteRestore {
     /**
      * Validate [file] as a restorable LifeLog SQLite database without modifying
      * anything. Checks, in order: SQLite signature, openability, integrity
-     * (corruption), schema-version compatibility, and required-table presence.
+     * (corruption), schema version and identity hash, and required-table presence.
      */
     fun validate(file: File): Validation {
         if (!file.exists() || file.length() == 0L) {
@@ -118,20 +129,20 @@ object SqliteRestore {
 
             // Schema-version compatibility. Room stores its version in user_version.
             when (val version = db.version) {
-                in 1..CURRENT_SCHEMA_VERSION -> Unit // ok — Room migrates older ones on open
+                // The number alone doesn't identify a schema: the 1.0 reset restarted
+                // numbering at 1, so pre-1.0 backups carry numbers that later releases
+                // reuse. The hash Room wrote into the file says which schema it really is.
+                // Older known versions are fine: the apply step migrates them.
+                in 1..CURRENT_SCHEMA_VERSION -> {
+                    val hash = db.roomIdentityHash()
+                    if (hash == null || hash != KNOWN_SCHEMA_HASHES[version]) {
+                        return unknownSchema(version)
+                    }
+                }
                 in Int.MIN_VALUE..0 -> return Validation.Invalid(
                     "This file was not created by LifeLog (unrecognized schema)."
                 )
-                // Above ours is ambiguous: a newer app release, or a pre-1.0 build
-                // (the 1.0 schema reset restarted numbering at 1, so legacy backups
-                // carry higher numbers that future releases will reuse). The number
-                // alone can't tell them apart, so the message must claim neither.
-                else -> return Validation.Invalid(
-                    "This backup uses a database format (schema v$version) that this " +
-                        "version of LifeLog can't read. If it came from a newer version " +
-                        "of the app, update LifeLog and try again; backups from pre-1.0 " +
-                        "builds can no longer be restored."
-                )
+                else -> return unknownSchema(version)
             }
 
             // Required tables.
@@ -164,6 +175,29 @@ object SqliteRestore {
         }
     }
 
+    /**
+     * A version above ours, or one of ours with a foreign hash. Either way the file may
+     * come from a newer release or from a pre-1.0 build, and nothing in it says which, so
+     * the message must claim neither.
+     */
+    private fun unknownSchema(version: Int) = Validation.Invalid(
+        "This backup uses a database format (schema v$version) that this " +
+            "version of LifeLog can't read. If it came from a newer version " +
+            "of the app, update LifeLog and try again; backups from pre-1.0 " +
+            "builds can no longer be restored."
+    )
+
+    /** The schema hash Room recorded in this file, or null if Room did not create it. */
+    private fun SQLiteDatabase.roomIdentityHash(): String? {
+        val hasMasterTable = rawQuery(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='room_master_table'", null
+        ).use { it.moveToFirst() }
+        if (!hasMasterTable) return null
+        // 42 is the fixed id of Room's single master row.
+        return rawQuery("SELECT identity_hash FROM room_master_table WHERE id = 42", null)
+            .use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    }
+
     private fun SQLiteDatabase.count(table: String): Int =
         rawQuery("SELECT COUNT(*) FROM `$table`", null).use { c ->
             if (c.moveToFirst()) c.getInt(0) else 0
@@ -188,8 +222,10 @@ object SqliteRestore {
      * If a staged restore exists, swap it over the live database. Must be called
      * from [com.lifelog.app.LifeLogApp.onCreate] before Room opens the database.
      *
-     * The live database is backed up first and restored if the swap fails, so an
-     * interrupted or failing restore never leaves the app without its data.
+     * The staged file must first open through Room; if it does not, it is discarded
+     * and the live database is not touched. The live database is then backed up and
+     * restored if the swap fails, so an interrupted or failing restore never leaves
+     * the app without its data.
      *
      * @return true if a restore was applied successfully (so callers can re-arm
      *   alarms / refresh derived state for the freshly restored data).
@@ -212,6 +248,18 @@ object SqliteRestore {
             is Validation.Valid -> validation.counts
         }
 
+        // Prove this build can open the file while the live database is still in place.
+        // Kept out of the swap's try below: its handler writes the rollback copy over the
+        // live file, and nothing here has touched the live file.
+        try {
+            openThroughRoom(context, staged)
+        } catch (e: Exception) {
+            Log.e(TAG, "Discarding staged restore: Room could not open it.", e)
+            staged.deleteWithSidecars()
+            writeOutcome(context, Outcome.failure(PREVIOUS_DATA_KEPT))
+            return false
+        }
+
         return try {
             live.parentFile?.mkdirs()
             if (live.exists()) live.copyTo(rollback, overwrite = true)
@@ -232,11 +280,48 @@ object SqliteRestore {
             runCatching { if (rollback.exists()) rollback.copyTo(live, overwrite = true) }
             staged.deleteWithSidecars()
             rollback.deleteWithSidecars()
-            writeOutcome(
-                context,
-                Outcome.failure("The restore could not be completed. Your previous data was kept.")
-            )
+            writeOutcome(context, Outcome.failure(PREVIOUS_DATA_KEPT))
             false
+        }
+    }
+
+    /**
+     * Open [file] the way the app will open the live database, leaving it migrated to the
+     * current schema, validated against the entities, and complete without its WAL (so a
+     * copy of the single file carries everything). Throws if any of that fails.
+     *
+     * [file] must be a disposable copy that has passed [validate]: this modifies it, and on
+     * some failures the SQLite support library deletes it.
+     */
+    internal fun openThroughRoom(context: Context, file: File) {
+        // Room compares the real tables with the entities only after a migration or when its
+        // master table is absent; a matching hash is otherwise taken on trust. The hash has
+        // done its job in validate(), so drop the table to force the comparison. Room writes
+        // it back once the schema checks out.
+        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use {
+            it.execSQL("DROP TABLE IF EXISTS room_master_table")
+        }
+
+        val probe = Room.databaseBuilder(context, LifeLogDatabase::class.java, file.absolutePath)
+            .addMigrations(*ALL_MIGRATIONS)
+            .addCallback(object : RoomDatabase.Callback() {
+                // On corruption, or an SQLiteException while opening (a full disk, say), the
+                // support library deletes the file and reports success on a new, empty
+                // database. A backup is never at version 0, so being asked to create one
+                // means exactly that, and an empty file must not reach the swap.
+                override fun onCreate(db: SupportSQLiteDatabase) =
+                    throw IOException("The staged database was lost while opening it")
+            })
+            .build()
+        try {
+            probe.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use { c ->
+                // Reports failure in its `busy` column instead of throwing.
+                if (!c.moveToFirst() || c.getInt(0) != 0) {
+                    throw IOException("Could not flush the migrated database into its main file")
+                }
+            }
+        } finally {
+            probe.close()
         }
     }
 

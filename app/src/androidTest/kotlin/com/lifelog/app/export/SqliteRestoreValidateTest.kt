@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.lifelog.app.data.db.KNOWN_SCHEMA_HASHES
 import com.lifelog.app.data.db.LifeLogDatabase
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -15,8 +16,7 @@ import java.io.File
 /**
  * Pins [SqliteRestore.validate] against real SQLite files on device — every
  * rejection reason a picked "backup" can hit, plus the count-exact Valid path.
- * (The apply/swap phase stays emulator-verified with the H3 restore round trip;
- * it rewrites the app's real database file, which a test must not do.)
+ * The apply phase has its own test, [SqliteRestoreApplyTest].
  */
 @RunWith(AndroidJUnit4::class)
 class SqliteRestoreValidateTest {
@@ -38,12 +38,16 @@ class SqliteRestoreValidateTest {
     private fun newFile(name: String): File =
         File(context.cacheDir, name).also { it.delete(); created += it }
 
-    /** Build a minimal LifeLog-shaped SQLite file. */
+    /**
+     * Build a minimal LifeLog-shaped SQLite file. [identityHash] is what Room would have
+     * recorded in it; null leaves out Room's master table altogether.
+     */
     private fun createDbFile(
         name: String,
         userVersion: Int = LifeLogDatabase.SCHEMA_VERSION,
         omitTable: String? = null,
-        rowCounts: Map<String, Int> = emptyMap()
+        rowCounts: Map<String, Int> = emptyMap(),
+        identityHash: String? = KNOWN_SCHEMA_HASHES[userVersion]
     ): File {
         val file = newFile(name)
         SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
@@ -52,6 +56,13 @@ class SqliteRestoreValidateTest {
                 repeat(rowCounts[table] ?: 0) {
                     db.execSQL("INSERT INTO `$table` (id) VALUES (NULL)")
                 }
+            }
+            if (identityHash != null) {
+                db.execSQL("CREATE TABLE room_master_table (id INTEGER PRIMARY KEY, identity_hash TEXT)")
+                db.execSQL(
+                    "INSERT INTO room_master_table (id, identity_hash) VALUES (42, ?)",
+                    arrayOf(identityHash)
+                )
             }
             db.version = userVersion
         }
@@ -94,6 +105,23 @@ class SqliteRestoreValidateTest {
         assertTrue(reason, "schema v$above" in reason)
         assertTrue(reason, "newer version" in reason)
         assertTrue(reason, "pre-1.0" in reason)
+    }
+
+    @Test
+    fun knownVersionWithForeignHash_isRejectedAsAnUnreadableFormat() {
+        // A pre-1.0 backup: all five tables, and a version number this release line reuses.
+        val version = LifeLogDatabase.SCHEMA_VERSION
+        val reason = invalidReason(
+            createDbFile("foreign-hash.db", identityHash = "0123456789abcdef0123456789abcdef")
+        )
+        assertTrue(reason, "schema v$version" in reason)
+        assertTrue(reason, "pre-1.0" in reason)
+    }
+
+    @Test
+    fun missingRoomMasterTable_isRejectedAsAnUnreadableFormat() {
+        val reason = invalidReason(createDbFile("no-master.db", identityHash = null))
+        assertTrue(reason, "can't read" in reason)
     }
 
     @Test

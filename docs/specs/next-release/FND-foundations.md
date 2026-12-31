@@ -12,6 +12,18 @@ Paths are relative to `app/src/main/kotlin/com/lifelog/app/` unless they start w
 because registering migrations is what makes "an older backup is migrated on open" a real code
 path for the first time — and the restore's safety guarantee stops one step short of it.*
 
+*Corrected 2026-12-31 (implementation): §4.6's pre-open, as first written, did not do what §3
+asks. Two facts about Room 2.6.1 / sqlite-framework 2.4.0 that later specs should know:*
+- *Room compares the real tables with the entities only after a migration, or when
+  `room_master_table` is absent. With a matching hash row it opens the file on trust, so a
+  plain open accepts a current-version file of the wrong shape. The pre-open therefore drops
+  `room_master_table` from the staged copy first (the hash has been checked by then); Room
+  validates and writes it back.*
+- *When SQLite reports corruption, or an `SQLiteException` (a full disk, say) interrupts
+  `onOpen`, the support library deletes the file, creates an empty database and reports
+  success. The pre-open therefore treats Room's `onCreate` callback as a failure; without
+  that, an empty database could have been swapped over the live one.*
+
 ### 1. Objective
 Make schema changes possible, registered and testable, without changing the schema. After this
 spec a later spec adds a migration by writing one `Migration` object, one schema hash and one
@@ -153,23 +165,29 @@ open.
    - `applyStagedRestoreIfPresent`: between the re-validation and the swap, **pre-open the
      staged file**:
      ```kotlin
+     // Forces Room to validate the tables instead of trusting the hash row.
+     SQLiteDatabase.openDatabase(staged.path, null, OPEN_READWRITE)
+         .use { it.execSQL("DROP TABLE IF EXISTS room_master_table") }
      val probe = Room.databaseBuilder(context, LifeLogDatabase::class.java, staged.absolutePath)
          .addMigrations(*ALL_MIGRATIONS)
+         .addCallback(/* onCreate → throw: the file was lost and recreated empty */)
          .build()
      try {
          probe.openHelper.writableDatabase                 // migrates + validates, or throws
-             .query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
+             .query("PRAGMA wal_checkpoint(TRUNCATE)")     // a `busy` result → throw
      } finally { probe.close() }
      ```
-     wrapped in the function's existing `try`; any exception → discard the staged file and its
+     in a `try` of its own, not the swap's (whose handler copies the rollback file over the
+     live one); any exception → discard the staged file and its
      sidecars, write the failure outcome, return `false`, **before** the live file is touched.
      The checkpoint (the statement `ExportEngine.checkpointWal` uses, `ExportEngine.kt:329`)
      folds the migrated pages back into the main file, so the plain file copy that follows
      carries them. This runs in `Application.onCreate` before `super.onCreate()`, where the
      file copy already runs; it needs only a `Context`, not Hilt.
-   - Verify while implementing: that an absolute path is accepted as the database name (the
+   - Verified: an absolute path is accepted as the database name, so the staged file stays
+     where it was. (Was: verify while implementing that an absolute path is accepted as the database name (the
      framework's `getDatabasePath` passes absolute paths through); if it is not, stage the file
-     under `context.getDatabasePath(STAGED_DB_NAME)` instead. Either way the probe must never
+     under `context.getDatabasePath(STAGED_DB_NAME)` instead.) Either way the probe must never
      be given `LifeLogDatabase.DATABASE_NAME`.
    - The rollback copy keeps its present job (a failed file copy). It no longer has to cover a
      failed open, because a file that fails to open is never copied.
@@ -211,7 +229,8 @@ message at the picker (wrong hash) and the "previous data was kept" outcome afte
   live database replaced, counts match; stage a file that passes `validate` but that Room
   cannot open (right hash row, one table altered by raw SQL) → not applied, the live database
   is byte-for-byte what it was, the failure outcome is written, no staged or sidecar files
-  remain.
+  remain. Also: a file lost and recreated empty while opening → a failure, not an empty
+  restore.
 - Mutation checks: temporarily remove the `assets.srcDir` line and confirm
   `baseline_opensAndValidates` fails with a missing-schema error (proves the test exercises
   the wiring rather than passing vacuously); remove the hash comparison → the wrong-hash test
@@ -228,13 +247,13 @@ None.
 None.
 
 ### 11. Acceptance criteria
-- [ ] `Migrations.kt` exists with the rules comment, an empty `ALL_MIGRATIONS` and `KNOWN_SCHEMA_HASHES` for version 1.
-- [ ] `DatabaseModule` registers `ALL_MIGRATIONS`; still no destructive fallback.
-- [ ] `room-testing` is an androidTest dependency; schemas are an androidTest asset directory.
-- [ ] `MigrationTest` passes on the emulator; the mutation checks fail as described.
-- [ ] A backup whose identity hash is not the one recorded for its version is refused at the picker.
-- [ ] A staged restore that Room cannot open is discarded with the live database untouched (test).
-- [ ] No change to `1.json` or to `SCHEMA_VERSION`; the only behaviour change is that restore refuses files it could not have opened.
+- [x] `Migrations.kt` exists with the rules comment, an empty `ALL_MIGRATIONS` and `KNOWN_SCHEMA_HASHES` for version 1.
+- [x] `DatabaseModule` registers `ALL_MIGRATIONS`; still no destructive fallback.
+- [x] `room-testing` is an androidTest dependency; schemas are an androidTest asset directory.
+- [x] `MigrationTest` passes on the emulator; the mutation checks fail as described.
+- [x] A backup whose identity hash is not the one recorded for its version is refused at the picker.
+- [x] A staged restore that Room cannot open is discarded with the live database untouched (test).
+- [x] No change to `1.json` or to `SCHEMA_VERSION`; the only behaviour change is that restore refuses files it could not have opened.
 
 ### 12. Note for the owner — do this once, before the first schema-changing spec
 After FND-01 the next spec to land that changes the schema (ARC-01 or CF-03) makes the

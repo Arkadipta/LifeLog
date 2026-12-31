@@ -2,6 +2,7 @@ package com.lifelog.app.di
 
 import android.content.Context
 import androidx.room.Room
+import com.lifelog.app.data.db.ALL_MIGRATIONS
 import com.lifelog.app.data.db.LifeLogDatabase
 import com.lifelog.app.data.db.dao.ChartConfigDao
 import com.lifelog.app.data.db.dao.EventEntryDao
@@ -23,6 +24,7 @@ object DatabaseModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): LifeLogDatabase =
         Room.databaseBuilder(context, LifeLogDatabase::class.java, LifeLogDatabase.DATABASE_NAME)
+            .addMigrations(*ALL_MIGRATIONS)
             .build()
 
     @Provides fun provideEventTypeDao(db: LifeLogDatabase): EventTypeDao = db.eventTypeDao()
