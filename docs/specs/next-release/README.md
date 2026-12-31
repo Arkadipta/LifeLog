@@ -235,7 +235,7 @@ honour the first; each spec's §7 says how):
 | ID | Title | Depends on | Schema | Status |
 |---|---|---|---|---|
 | **FND-01** | Room migration harness and restore hardening | — | none (infrastructure) | ✅ 2026-12-31 |
-| **ADH-01** | Event edits must not rewrite `createdAt` (targeted update) | — | none | ⬜ |
+| **ADH-01** | Event edits must not rewrite `createdAt` (targeted update) | — | none | ✅ 2026-12-31 |
 | **ADH-02** | A failed or interrupted restore must not damage the live database | FND-01 | none | ✅ 2026-12-31 |
 | **CF-01** | Expression parser | — | none | ⬜ |
 | **CF-02** | Evaluator and dependency resolution (pointwise) | CF-01 | none | ⬜ |
@@ -434,6 +434,7 @@ files, **not verified on a device**; if confirmed it is an `ADH` task (one line 
 | **P-09** | Where the archive action lives | **Event Detail's three-dot overflow menu. No long-press.** ARC-02 is withdrawn. | ARC-03 |
 | **P-11 / P-12** | Auto mode and the global threshold | **Accepted as specified, provided performance does not suffer; otherwise shelve.** AGG-02 therefore opens with a measured gate (R13). | AGG-02, AGG-03 |
 | **P-14** | User-selectable bucket size | **Build it.** AGG-04 is no longer optional. | AGG-04 |
+| **P-15** | ADH-01 — "editing an event resets its creation date" | **Fix it** (requested 2026-12-31). | ADH-01 |
 | — | Archiving individual entries | **Withdrawn.** ARC-04 and the `event_entries.archivedAt` column are removed. | ARC |
 
 ### Decided by the owner — calendar sync (2026-10-10)
@@ -477,7 +478,6 @@ P-29 is a new default introduced by the revision.
 | **P-06** | **Where archived events are found again.** You said archived events should not show up on the Events screen, and that you prefer actions out of the way, so the earlier "Archived (N)" row in the Events list was dropped. | **Settings → Archived events** (the same reasoning that put CSV import in Settings: a rare action). Alternative if you want it closer: an "Archived (N)" row at the foot of the Events list. | ARC-03 |
 | **P-10** | Does the ZIP-of-CSV export include archived events? (SQLite and JSON exports are full table dumps and always include them; exporting one archived event's CSV from its own screen always works.) | The ZIP skips archived events, and the export dialog says so. | ARC-01 |
 | **P-13** | All-points mode for bar charts. | Not offered; bars stay grouped. | AGG-02 |
-| **P-15** | ADH-01 — fix "editing an event resets its creation date". | Fix it; ARC-01 needs the same change regardless. | ADH-01 |
 | **P-16** | The July design document is superseded by the CF files here (§7). | Leave it where it is; do not commit it. | — |
 | **P-23** | Calendar sync: the default length of a new calendar event, before the user picks one. | 30 minutes; presets 5, 10, 15, 30 min, 1 h, 2 h, 6 h, 1 day; custom from 1 minute to 7 days. | CAL-05 |
 | **P-24** | Calendar sync: which fields may supply the title. | Entered Text, Number, Single-choice and Multi-select fields; not Yes/No, not computed. Falls back to the event's name when empty. | CAL-05 |

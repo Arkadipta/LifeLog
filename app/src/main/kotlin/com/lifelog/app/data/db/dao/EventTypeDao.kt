@@ -4,7 +4,6 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
-import androidx.room.Update
 import com.lifelog.app.data.db.entity.EventTypeEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -35,8 +34,27 @@ interface EventTypeDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: EventTypeEntity): Long
 
-    @Update
-    suspend fun update(entity: EventTypeEntity)
+    /**
+     * Writes the columns the event editor owns, and [updatedAt]. Every other
+     * column of the row keeps its stored value.
+     */
+    @Query(
+        """
+        UPDATE event_types
+        SET name = :name, description = :description, category = :category,
+            colorArgb = :colorArgb, iconName = :iconName, updatedAt = :updatedAt
+        WHERE id = :id
+        """
+    )
+    suspend fun updateDetails(
+        id: Long,
+        name: String,
+        description: String,
+        category: String,
+        colorArgb: Int,
+        iconName: String,
+        updatedAt: Long
+    )
 
     @Query("DELETE FROM event_types WHERE id = :id")
     suspend fun deleteById(id: Long)

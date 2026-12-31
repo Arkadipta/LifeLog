@@ -93,12 +93,23 @@ class EventRepository @Inject constructor(
      * replaced (delete-all then re-insert), so the whole operation runs inside a
      * single Room transaction — an interrupted save can never leave the event
      * with a partially-updated or missing set of field definitions.
+     *
+     * Editing an existing event is a targeted write: it never touches columns the
+     * editor does not own, such as `createdAt`, whatever [eventType] holds for them.
      */
     suspend fun saveEventType(eventType: EventType): Long = db.withTransaction {
         val id = if (eventType.id == 0L) {
             eventTypeDao.insert(eventType.toEntity())
         } else {
-            eventTypeDao.update(eventType.copy(updatedAt = System.currentTimeMillis()).toEntity())
+            eventTypeDao.updateDetails(
+                id = eventType.id,
+                name = eventType.name,
+                description = eventType.description,
+                category = eventType.category,
+                colorArgb = eventType.colorArgb,
+                iconName = eventType.iconName,
+                updatedAt = System.currentTimeMillis()
+            )
             eventType.id
         }
         eventFieldDao.deleteAllForEventType(id)

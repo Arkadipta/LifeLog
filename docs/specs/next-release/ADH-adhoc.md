@@ -107,12 +107,12 @@ None. The created-date sorts stop moving edited events.
 None. (ARC-01 depends on this.)
 
 ### 10. Open questions / product decisions
-P-15 — confirm the fix is wanted as specified. No alternative behaviour is proposed.
+None. P-15 (is the fix wanted) was settled on 2026-12-31, when the owner asked for this spec.
 
 ### 11. Acceptance criteria
-- [ ] Editing an event leaves `createdAt` unchanged (test + emulator repro).
-- [ ] `saveEventType` no longer performs a full-row update of `event_types`.
-- [ ] New-event creation and field replacement behave as before; unit and instrumented suites green.
+- [x] Editing an event leaves `createdAt` unchanged (test + emulator repro).
+- [x] `saveEventType` no longer performs a full-row update of `event_types`.
+- [x] New-event creation and field replacement behave as before; unit and instrumented suites green.
 
 ---
 
