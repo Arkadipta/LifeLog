@@ -252,7 +252,7 @@ honour the first; each spec's §7 says how):
 | ~~ARC-02~~ | ~~Long-press action menu foundation~~ | — | — | withdrawn 2026-10-10 |
 | **ARC-03** | Event archiving | ARC-01 | none | ⬜ |
 | ~~ARC-04~~ | ~~Entry archiving~~ | — | — | withdrawn 2026-10-10 |
-| **AGG-01** | Aggregation disclosure | — | none | ⬜ |
+| **AGG-01** | Aggregation disclosure | — | none | ✅ 2026-12-31 |
 | **AGG-02** | All-points mode for line charts *(opens with a performance gate; shelved if it fails)* | AGG-01 | none (`ChartConfig` JSON field) | ⬜ |
 | **AGG-03** | Automatic aggregation with a global threshold *(shelved together with AGG-02)* | AGG-02 | none (DataStore key) | ⬜ |
 | **AGG-04** | User-selectable bucket size | AGG-01 | none (`ChartConfig` JSON field) | ⬜ |

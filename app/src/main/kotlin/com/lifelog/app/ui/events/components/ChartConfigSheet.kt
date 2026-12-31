@@ -43,6 +43,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
+import com.lifelog.app.domain.ChartCaptions
 import com.lifelog.app.domain.model.AggregationStrategy
 import com.lifelog.app.domain.model.ChartConfig
 import com.lifelog.app.domain.model.ChartType
@@ -183,7 +184,7 @@ fun ChartConfigSheet(
                     }
                 }
 
-                // Aggregation (line + bar only)
+                // Aggregation (pie slices are always totals)
                 if (selectedType != ChartType.PIE) {
                     Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                         SectionHeader("Aggregation")
@@ -201,6 +202,7 @@ fun ChartConfigSheet(
                                 )
                             }
                         }
+                        AggregationExplanation(selectedType, selectedTimeRange, selectedAggregation)
                     }
                 }
 
@@ -311,6 +313,7 @@ fun ChartConfigSheet(
                                     )
                                 }
                             }
+                            AggregationExplanation(selectedType, selectedTimeRange, selectedAggregation)
                         }
                     }
                 }
@@ -369,6 +372,20 @@ fun ChartConfigSheet(
             onDismiss = { colorPickerFieldId = null }
         )
     }
+}
+
+/** One sentence on what the current settings will do to the entries. */
+@Composable
+private fun AggregationExplanation(
+    type: ChartType,
+    range: TimeRange,
+    strategy: AggregationStrategy
+) {
+    Text(
+        ChartCaptions.editorExplanation(type, range, strategy),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
 }
 
 /**

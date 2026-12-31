@@ -1,6 +1,8 @@
 package com.lifelog.app.domain
 
+import com.lifelog.app.domain.model.AggregationInfo
 import com.lifelog.app.domain.model.AggregationStrategy
+import com.lifelog.app.domain.model.BucketUnit
 import com.lifelog.app.domain.model.ChartConfig
 import com.lifelog.app.domain.model.ChartData
 import com.lifelog.app.domain.model.ChartType
@@ -8,6 +10,7 @@ import com.lifelog.app.domain.model.EventEntry
 import com.lifelog.app.domain.model.EventField
 import com.lifelog.app.domain.model.FieldType
 import com.lifelog.app.domain.model.FieldValue
+import com.lifelog.app.domain.model.TimeRange
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -744,5 +747,130 @@ class ChartDataProcessorTest {
         val data = ChartDataProcessor.process(cfg, entries, fields, NOW) as ChartData.Pie
 
         assertEquals(setOf("Edge", "Lunch"), data.slices.map { it.label }.toSet())
+    }
+
+    // ── Aggregation disclosure (AGG-01) ───────────────────────────────────────
+
+    private fun aggregationFor(days: Int?, entries: List<EventEntry>) =
+        cartesian(ChartDataProcessor.process(config(days = days), entries, fields, NOW)).aggregation
+
+    @Test
+    fun `each fixed range reports its bucket unit`() {
+        val entries = listOf(entry(NOW, 70.0))
+        val expected = mapOf(
+            TimeRange.DAY to BucketUnit.HOUR,
+            TimeRange.WEEK to BucketUnit.DAY,
+            TimeRange.MONTH to BucketUnit.WEEK,
+            TimeRange.YEAR to BucketUnit.CALENDAR_MONTH
+        )
+        expected.forEach { (range, unit) ->
+            val info = aggregationFor(range.days, entries)
+            assertEquals("$range", unit, info.unit)
+            assertEquals("$range", unit, ChartDataProcessor.bucketUnitFor(range))
+            assertTrue(info.grouped)
+            assertEquals(AggregationStrategy.MEAN, info.strategy)
+        }
+        assertNull(ChartDataProcessor.bucketUnitFor(TimeRange.ALL))
+    }
+
+    @Test
+    fun `all range reports the unit of each span tier`() {
+        // Each tier at the longest span it still covers.
+        val tiers = listOf(
+            26 * HOUR to (BucketUnit.HOUR to HOUR),
+            20 * DAY to (BucketUnit.DAY to DAY),
+            140 * DAY to (BucketUnit.WEEK to 7 * DAY),
+            600 * DAY to (BucketUnit.DAYS_30 to 30 * DAY),
+            800 * DAY to (BucketUnit.EVEN to 40 * DAY)
+        )
+        tiers.forEach { (span, expected) ->
+            val info = aggregationFor(null, listOf(entry(NOW - span, 1.0), entry(NOW, 2.0)))
+            assertEquals("span $span", expected, info.unit to info.bucketMillis)
+        }
+    }
+
+    @Test
+    fun `a single instant history reports no unit and one bucket holding it`() {
+        val data = cartesian(
+            ChartDataProcessor.process(config(days = null), listOf(entry(NOW, 70.0)), fields, NOW)
+        )
+
+        assertNull(data.aggregation.unit)
+        assertNull(data.aggregation.bucketMillis)
+        assertEquals(1, data.aggregation.entryCount)
+        assertEquals(listOf(NOW), data.bucketTimestamps)
+        assertEquals(2, data.bucketEdges.size)
+        assertTrue(NOW >= data.bucketEdges[0] && NOW < data.bucketEdges[1])
+    }
+
+    @Test
+    fun `bucket edges bound the buckets the midpoints label`() {
+        listOf(1, 7, 30, 365, null).forEach { days ->
+            val entries = listOf(entry(NOW - 3 * DAY, 1.0), entry(NOW, 2.0))
+            val data = cartesian(ChartDataProcessor.process(config(days = days), entries, fields, NOW))
+
+            assertEquals(data.bucketTimestamps.size + 1, data.bucketEdges.size)
+            data.bucketTimestamps.forEachIndexed { i, mid ->
+                assertTrue(mid > data.bucketEdges[i] && mid < data.bucketEdges[i + 1])
+            }
+        }
+    }
+
+    @Test
+    fun `counts cover plotted entries per point and per chart`() {
+        val height = 3L
+        val twoFields = fields + EventField(id = height, name = "Height", type = FieldType.NUMERIC)
+        val both = entry(NOW - 2 * HOUR, 70.0).let {
+            it.copy(fieldValues = it.fieldValues + (height to FieldValue.Numeric(180.0)))
+        }
+        val entries = listOf(
+            both,
+            entry(NOW - HOUR, 72.0),
+            entry(NOW - 2 * DAY, 71.0),
+            entry(NOW - DAY),            // nothing plotted
+            entry(NOW + 5 * DAY, 99.0)   // past the last bucket, so not drawn
+        )
+        val data = cartesian(
+            ChartDataProcessor.process(
+                config(fieldIds = listOf(WEIGHT, height)), entries, twoFields, NOW
+            )
+        )
+
+        assertEquals(listOf(1, 2), data.series[0].points.map { it.entryCount })
+        assertEquals(listOf(1), data.series[1].points.map { it.entryCount })
+        assertEquals(3, data.aggregation.entryCount)
+        assertEquals(2, data.aggregation.pointCount)
+    }
+
+    @Test
+    fun `pie reports a total by its group field whatever strategy is stored`() {
+        val cfg = config(type = ChartType.PIE, days = null, groupBy = MEAL)
+            .copy(aggregation = AggregationStrategy.MAX)
+        val entries = listOf(
+            entry(NOW, 10.0, "Lunch"), entry(NOW - HOUR, 5.0, "Lunch"),
+            entry(NOW - DAY, 7.0, "Dinner"), entry(NOW - DAY, 7.0)
+        )
+        val data = ChartDataProcessor.process(cfg, entries, fields, NOW) as ChartData.Pie
+
+        assertEquals("Meal", data.groupFieldName)
+        assertEquals(
+            AggregationInfo(true, null, null, AggregationStrategy.SUM, entryCount = 3, pointCount = 2),
+            data.aggregation
+        )
+    }
+
+    @Test
+    fun `heatmap reports daily cells and whether its field is yes-no`() {
+        val cfg = heatmapConfig(agg = AggregationStrategy.MAX)
+        val entries = listOf(entry(NOW, 1.0), entry(NOW - HOUR, 2.0), entry(NOW - DAY, 3.0))
+        val data = heatmap(ChartDataProcessor.process(cfg, entries, fields, NOW))
+
+        assertEquals(false, data.isBoolean)
+        assertEquals(
+            AggregationInfo(
+                true, BucketUnit.DAY, DAY, AggregationStrategy.MAX, entryCount = 3, pointCount = 2
+            ),
+            data.aggregation
+        )
     }
 }

@@ -1,11 +1,46 @@
 package com.lifelog.app.domain.model
 
+/** The time unit a chart's buckets cover. */
+enum class BucketUnit {
+    HOUR,
+    DAY,
+    WEEK,
+    DAYS_30,
+    CALENDAR_MONTH,
+
+    /** Equal shares of a very long history; [AggregationInfo.bucketMillis] says how long each is. */
+    EVEN
+}
+
+/**
+ * What was done to the entries to produce a chart. The processor reports it and
+ * the UI only words it ([com.lifelog.app.domain.ChartCaptions]), so a caption
+ * cannot drift from what is drawn.
+ */
+data class AggregationInfo(
+    /** True when entries were combined into buckets, days or categories. */
+    val grouped: Boolean,
+    /** Null for pie charts, and for a history logged at a single instant. */
+    val unit: BucketUnit?,
+    /** Nominal bucket length; null when there is none (no [unit], or calendar months). */
+    val bucketMillis: Long?,
+    val strategy: AggregationStrategy?,
+    /** Entries with a plotted value inside the window. */
+    val entryCount: Int,
+    /** Points drawn in the largest series (days for a heatmap, slices for a pie). */
+    val pointCount: Int
+)
+
 sealed class ChartData {
 
     data class Cartesian(
         val type: ChartType,
         val series: List<Series>,
+        /** Bucket midpoints, which label the x-axis. */
         val bucketTimestamps: List<Long>,
+        /** Bucket boundaries, oldest first: bucket i covers `[i, i + 1)`, so one more than the buckets. */
+        val bucketEdges: List<Long>,
+        val aggregation: AggregationInfo,
         /** Non-null when the window ends at the latest entry instead of now. */
         val anchoredEndMs: Long? = null
     ) : ChartData() {
@@ -16,11 +51,19 @@ sealed class ChartData {
             val points: List<Point>,
             val unit: String = ""
         )
-        data class Point(val bucketIndex: Int, val value: Double)
+        data class Point(
+            val bucketIndex: Int,
+            val value: Double,
+            /** Entries of this series combined into [value]. */
+            val entryCount: Int
+        )
     }
 
     data class Pie(
         val slices: List<Slice>,
+        val aggregation: AggregationInfo,
+        /** Name of the field whose options are the slices. */
+        val groupFieldName: String,
         /** Non-null when the window ends at the latest entry instead of now. */
         val anchoredEndMs: Long? = null,
         /** Unit of the summed numeric field, shown with the donut total. */
@@ -49,9 +92,11 @@ sealed class ChartData {
         val diverging: Boolean,
         /** Number of days that actually have data, for accessibility/summary. */
         val daysWithData: Int,
+        val aggregation: AggregationInfo,
+        /** True for a Yes/No field, plotted as Yes = 1 and No = 0. */
+        val isBoolean: Boolean,
         val unit: String = "",
         val fieldName: String = "",
-        val aggregation: AggregationStrategy = AggregationStrategy.MEAN,
         /** Non-null when the window ends at the latest entry instead of now. */
         val anchoredEndMs: Long? = null
     ) : ChartData() {

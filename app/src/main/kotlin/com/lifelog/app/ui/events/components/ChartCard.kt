@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.lifelog.app.domain.ChartCaptions
 import com.lifelog.app.domain.model.ChartConfig
 import com.lifelog.app.domain.model.ChartData
 import com.lifelog.app.ui.components.LifeLogCard
@@ -176,12 +177,13 @@ private fun ChartCardHeader(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            anchoredCaption(data)?.let { caption ->
+            cardCaption(data)?.let { caption ->
                 Text(
                     text = caption,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -237,6 +239,12 @@ private fun legendItems(data: ChartData, eventAccentColor: Color): List<LegendIt
         else -> emptyList()
     }
 
+/** How the data was grouped, then "as of <date>" if it applies; null when nothing is drawn. */
+private fun cardCaption(data: ChartData): String? =
+    listOfNotNull(ChartCaptions.caption(data), anchoredCaption(data))
+        .joinToString(" · ")
+        .ifEmpty { null }
+
 /** "as of <date>" when the window is anchored to the latest entry, else null. */
 private fun anchoredCaption(data: ChartData): String? {
     val endMs = when (data) {
@@ -251,19 +259,18 @@ private fun anchoredCaption(data: ChartData): String? {
     return "as of " + SimpleDateFormat(pattern, Locale.getDefault()).format(Date(endMs))
 }
 
-private fun chartContentDescription(config: ChartConfig, data: ChartData): String =
-    when (data) {
+private fun chartContentDescription(config: ChartConfig, data: ChartData): String {
+    val caption = cardCaption(data)?.let { ", $it" }.orEmpty()
+    return when (data) {
         is ChartData.Cartesian -> {
             val names = data.series.joinToString { it.fieldName }
-            val anchored = anchoredCaption(data)?.let { ", $it" } ?: ""
-            "${config.type.displayName} chart of $names$anchored"
+            "${config.type.displayName} chart of $names$caption"
         }
-        is ChartData.Pie -> "Pie chart with ${data.slices.size} categories"
-        is ChartData.Heatmap -> {
-            val anchored = anchoredCaption(data)?.let { ", $it" } ?: ""
-            "Heatmap of ${data.fieldName} across ${data.daysWithData} days$anchored"
-        }
+        is ChartData.Pie -> "Pie chart with ${data.slices.size} categories$caption"
+        is ChartData.Heatmap ->
+            "Heatmap of ${data.fieldName} across ${data.daysWithData} days$caption"
         ChartData.StaleConfig ->
             "${config.type.displayName} chart references a field that is no longer compatible"
         else -> "${config.type.displayName} chart, no data"
     }
+}

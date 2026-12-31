@@ -218,6 +218,20 @@ field names in the pie caption; `font_scale 1.30`.
   delete it together with its cases in `ChartTickGeneratorTest` (:136–140).
 - `ChartConfigSheet`: the explanation `Text` under the chips.
 
+**As built (2026-12-31)** — four details the design above did not settle:
+- *All*-range buckets start at the oldest entry's time of day, not at midnight, so a "day"
+  bucket there can touch two dates. `bucketLabel` then names both ("May 4 – May 5"); a bucket
+  inside one date reads "Mon, May 4" as specified.
+- A date range states the year when it crosses one, and always for `DAYS_30` and `EVEN`, whose
+  charts can span the same dates twice ("May 4 – Jun 2, 2026").
+- Series of one bucket can combine different numbers of entries (not every entry fills every
+  field). The marker then gives the span, "2–5 entries" (`ChartCaptions.entryCountLabel`).
+- The marker's label allows three lines instead of two: at `font_scale 1.30` a long range wraps,
+  and with two lines the values were what would be cut off.
+
+`bucketMillis` is null for calendar months as well as for pie and the single-instant case. A
+single-instant history has the edges `[t, t + 1 ms]`, so `bucketEdges` always has n + 1 entries.
+
 ### 5. Data model / persistence changes
 None. `ChartData` is computed, never stored.
 
@@ -247,11 +261,11 @@ None.
 None.
 
 ### 11. Acceptance criteria
-- [ ] Every chart with data shows a caption that is true of what is drawn.
-- [ ] A weekly bucket's marker shows a date range, not a single day, and how many entries it combined.
-- [ ] The editor explains the selected combination in one sentence.
-- [ ] Caption and label text come from pure functions with tests.
-- [ ] Charts look otherwise identical to before (same points, ticks, colours).
+- [x] Every chart with data shows a caption that is true of what is drawn.
+- [x] A weekly bucket's marker shows a date range, not a single day, and how many entries it combined.
+- [x] The editor explains the selected combination in one sentence.
+- [x] Caption and label text come from pure functions with tests.
+- [x] Charts look otherwise identical to before (same points, ticks, colours).
 
 ---
 
