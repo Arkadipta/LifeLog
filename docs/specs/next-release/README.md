@@ -224,9 +224,9 @@ honour the first; each spec's §7 says how):
   (ARC-01, CF-03, CAL-01) takes `LifeLogDatabase.SCHEMA_VERSION + 1` as it finds it, and adds
   that version's identity hash to `KNOWN_SCHEMA_HASHES` (FND-01) — the restore check refuses a
   backup of a version whose hash is not listed.
-- **ARC-01 renames `EventRepository.observeAllEventTypes()` to `observeActiveEventTypes()`.**
-  Specs that land after it and mention the old name (CF-03, CF-04, CAL) mean the renamed
-  method.
+- **ARC-01 renamed `EventRepository.observeAllEventTypes()` to `observeActiveEventTypes()`,
+  and `observeAllEntryRows()` to `observeActiveEntryRows()`.** Specs that land after it and
+  mention the old names (CF-03, CF-04, CAL) mean the renamed methods.
 
 ---
 
@@ -248,7 +248,7 @@ honour the first; each spec's §7 says how):
 | **CF-09** | Rolling count-window functions | CF-08 | none | ⬜ |
 | **CF-10** | Time-based window functions | CF-09 | none | ⬜ |
 | ~~CF-11~~ | ~~History-aware read paths~~ | — | — | withdrawn 2026-11-17 |
-| **ARC-01** | Archive data layer | FND-01, ADH-01 | `event_types.archivedAt` | ⬜ |
+| **ARC-01** | Archive data layer | FND-01, ADH-01 | `event_types.archivedAt` (v2) | ✅ 2026-12-31 |
 | ~~ARC-02~~ | ~~Long-press action menu foundation~~ | — | — | withdrawn 2026-10-10 |
 | **ARC-03** | Event archiving | ARC-01 | none | ⬜ |
 | ~~ARC-04~~ | ~~Entry archiving~~ | — | — | withdrawn 2026-10-10 |

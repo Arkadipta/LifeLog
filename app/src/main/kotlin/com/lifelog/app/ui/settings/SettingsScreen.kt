@@ -269,7 +269,7 @@ fun SettingsScreen(
                     description = when (format) {
                         ExportFormat.SQLITE -> "Best for full restore. Exact database copy."
                         ExportFormat.JSON -> "Structured text for other apps. Cannot be re-imported."
-                        ExportFormat.ZIP_CSV -> "Human-readable. One CSV per event type."
+                        ExportFormat.ZIP_CSV -> "Human-readable. One CSV per event type. Archived events are not included."
                     }
                 )
             },

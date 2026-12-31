@@ -43,10 +43,10 @@ class TimelineViewModel @Inject constructor(
     val filterState: StateFlow<EventFilterState> = _filterState.asStateFlow()
 
     // The two event-type flows below map on Dispatchers.Default for the same
-    // reason as `entries`: observeAllEventTypes joins four whole-table reads and
+    // reason as `entries`: observeActiveEventTypes joins four whole-table reads and
     // groups them in memory, and that work runs wherever it is collected.
     val availableTags: StateFlow<List<String>> =
-        repository.observeAllEventTypes()
+        repository.observeActiveEventTypes()
             .map { filterUseCase.extractTags(it) }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -74,7 +74,7 @@ class TimelineViewModel @Inject constructor(
      * run it.
      */
     val entryList: StateFlow<EntryListModel> = combine(
-        repository.observeAllEntryRows(),
+        repository.observeActiveEntryRows(),
         debouncedQuery,
         _filterState
     ) { allEntries, query, state ->
@@ -83,7 +83,7 @@ class TimelineViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), EntryListModel())
 
     val fieldsMap: StateFlow<Map<Long, List<EventField>>> =
-        repository.observeAllEventTypes()
+        repository.observeActiveEventTypes()
             .map { types -> types.associate { it.id to it.fields } }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())

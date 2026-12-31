@@ -2,7 +2,7 @@ package com.lifelog.app.export
 
 import kotlinx.serialization.Serializable
 
-const val EXPORT_SCHEMA_VERSION = 1
+const val EXPORT_SCHEMA_VERSION = 2
 
 /**
  * Root container for a full LifeLog JSON export. Schema version is
@@ -31,7 +31,8 @@ data class EventTypeRow(
     val colorArgb: Int,
     val iconName: String,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val archivedAt: Long? = null
 )
 
 @Serializable

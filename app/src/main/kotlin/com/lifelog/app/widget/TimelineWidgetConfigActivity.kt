@@ -51,7 +51,7 @@ import javax.inject.Inject
 class TimelineWidgetConfigViewModel @Inject constructor(
     private val repository: EventRepository
 ) : ViewModel() {
-    val eventTypes: StateFlow<List<EventType>> = repository.observeAllEventTypes()
+    val eventTypes: StateFlow<List<EventType>> = repository.observeActiveEventTypes()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _categories = MutableStateFlow<List<String>>(emptyList())
@@ -59,7 +59,7 @@ class TimelineWidgetConfigViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            _categories.value = repository.getAllCategories()
+            _categories.value = repository.getActiveCategories()
         }
     }
 }

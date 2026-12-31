@@ -22,7 +22,7 @@ class ReminderRepository @Inject constructor(
     @OptIn(ExperimentalCoroutinesApi::class)
     fun observeAll(): Flow<List<Reminder>> =
         reminderDao.observeAll().flatMapLatest { entities ->
-            eventTypeDao.observeAll().map { types ->
+            eventTypeDao.observeAllIncludingArchived().map { types ->
                 val typeMap = types.associateBy { it.id }
                 entities.map { r ->
                     r.toDomain(eventTypeName = r.eventTypeId?.let { typeMap[it]?.name })

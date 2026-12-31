@@ -43,7 +43,7 @@ interface EventFieldDao {
      * yields each type's fields already in sortOrder.
      *
      * Two things depend on this being a whole-table Flow rather than a per-type
-     * query: it keeps [com.lifelog.app.data.repository.EventRepository.observeAllEventTypes]
+     * query: it keeps [com.lifelog.app.data.repository.EventRepository.observeActiveEventTypes]
      * to a fixed number of queries per emission instead of one per event type,
      * and — because Room's invalidation tracker sees `event_fields` — it is what
      * makes a field-only edit (an option added mid-entry, a rename) re-emit the

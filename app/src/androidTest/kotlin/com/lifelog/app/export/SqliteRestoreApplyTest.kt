@@ -4,9 +4,11 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
+import androidx.room.testing.MigrationTestHelper
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.lifelog.app.data.db.ALL_MIGRATIONS
 import com.lifelog.app.data.db.LifeLogDatabase
 import com.lifelog.app.data.db.SEEDED_V1_ROWS
@@ -18,6 +20,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -41,6 +44,12 @@ class SqliteRestoreApplyTest {
             if (name.startsWith("/")) File(name) else File(root, "databases/$name")
     }
 
+    @get:Rule
+    val migrationHelper = MigrationTestHelper(
+        InstrumentationRegistry.getInstrumentation(),
+        LifeLogDatabase::class.java
+    )
+
     private val realContext: Context = ApplicationProvider.getApplicationContext()
     private val root = File(realContext.cacheDir, "restore-apply-test")
     private lateinit var context: Context
@@ -59,6 +68,7 @@ class SqliteRestoreApplyTest {
     @After
     fun tearDown() {
         root.deleteRecursively()
+        realContext.deleteDatabase(OLD_BACKUP)
     }
 
     @Test
@@ -76,6 +86,39 @@ class SqliteRestoreApplyTest {
         assertTrue(outcome.success)
         assertEquals(3, outcome.counts.eventEntries)
         assertNoLeftovers()
+    }
+
+    /** A backup from before the first migration, opened by the current build. */
+    @Test
+    fun olderBackup_isMigratedBeforeItReplacesTheLiveDatabase() {
+        migrationHelper.createDatabase(OLD_BACKUP, 1).use { seedV1(it) }
+        val old = realContext.getDatabasePath(OLD_BACKUP)
+        old.copyTo(staged)
+        openRaw(staged) { assertEquals(1, it.version) }
+        staged.deleteSqliteSidecars()
+
+        assertTrue(SqliteRestore.applyStagedRestoreIfPresent(context))
+
+        openRaw(live) { db ->
+            assertEquals(LifeLogDatabase.SCHEMA_VERSION, db.version)
+            assertEquals(SEEDED_V1_ROWS, SEEDED_V1_ROWS.mapValues { (table, _) -> db.count(table) })
+            assertEquals(0, db.count("event_types WHERE archivedAt IS NOT NULL"))
+        }
+        assertTrue(SqliteRestore.consumeOutcome(context)!!.success)
+        assertNoLeftovers()
+    }
+
+    @Test
+    fun archivedEvent_isStillArchivedAfterARestore() {
+        createDatabase(staged) {
+            seedV1(it)
+            it.execSQL("UPDATE event_types SET archivedAt = 4000 WHERE id = 1")
+        }
+
+        assertTrue(SqliteRestore.applyStagedRestoreIfPresent(context))
+
+        openRaw(live) { assertEquals(1, it.count("event_types WHERE id = 1 AND archivedAt = 4000")) }
+        assertEquals(1, SqliteRestore.consumeOutcome(context)!!.counts.eventTypes)
     }
 
     @Test
@@ -207,13 +250,15 @@ class SqliteRestoreApplyTest {
     private fun openRaw(file: File, block: (SQLiteDatabase) -> Unit) =
         SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use(block)
 
+    /** [table] may carry a WHERE clause. */
     private fun SQLiteDatabase.count(table: String): Int =
-        rawQuery("SELECT COUNT(*) FROM `$table`", null).use { c -> c.moveToFirst(); c.getInt(0) }
+        rawQuery("SELECT COUNT(*) FROM $table", null).use { c -> c.moveToFirst(); c.getInt(0) }
 
     private fun assertNoLeftovers() =
         assertEquals(emptyList<String>(), context.filesDir.list().orEmpty().toList())
 
     private companion object {
+        const val OLD_BACKUP = "restore-apply-old-backup.db"
         const val INSERT_LIVE_EVENT =
             "INSERT INTO event_types (id, name, description, category, colorArgb, iconName, createdAt, updatedAt) " +
                 "VALUES (99, 'Live', '', '', 0, 'Star', 1, 1)"

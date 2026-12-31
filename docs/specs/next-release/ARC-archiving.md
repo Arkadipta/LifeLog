@@ -63,6 +63,18 @@ Read [README.md](README.md) §1, §5 and §8 first. Paths are relative to
 
 ## ARC-01 — Archive data layer
 
+*Corrected 2026-12-31 (implementation). Four things below differ from the first draft:*
+- *`setArchivedAt` ignores a second archive, so the original time is kept. A plain `UPDATE`
+  would have moved it, which is not the idempotence §3 asks for.*
+- *The Timeline's entries query alone decides what is listed; the event map it is joined with
+  includes archived events. The two flows update one after the other, so with an active-only
+  map an event being archived would briefly show rows without a name.*
+- *`getAllCategories`, `getAllEventTypesForExport` and `observeAllEntryRows` are renamed too
+  (`getActiveCategories`, `getActiveEventTypesForExport`, `observeActiveEntryRows`): §11
+  allows no filtered method called "all".*
+- *`metadata.json` inside the ZIP-of-CSV is a full dump of every table but the entries, as
+  before, so it still describes archived events. Only their CSVs are left out.*
+
 ### 1. Objective
 Store an event's archived state, expose archive/unarchive in the repository, and make every
 existing read path return active events only. After this spec, setting the column by hand
@@ -97,12 +109,12 @@ existing read path return active events only. After this spec, setting the colum
 | DAO method | After |
 |---|---|
 | `EventTypeDao.observeAll()` → rename **`observeActive()`** | `WHERE archivedAt IS NULL ORDER BY name` |
-| *new* `observeAllIncludingArchived()` | every event (reminder name resolution only) |
+| *new* `observeAllIncludingArchived()` | every event (resolving names by id only: reminders, Timeline rows) |
 | *new* `observeArchived()` | `WHERE archivedAt IS NOT NULL ORDER BY archivedAt DESC` |
 | *new* `observeArchivedCount(): Flow<Int>` | |
 | `getById`, `observeById` | unchanged — by id, archived or not |
 | `getEntryCount`, `observeEntryCounts`, `getEntryCounts`, `observeLatestEntryTimes` | unchanged (they are joined to whichever event list asked) |
-| `getAll()` | unchanged (JSON export). *new* `getAllActive()` for `getAllCategories`, `getRecentEntriesByCategory` and `getAllEventTypesForExport` (P-10) |
+| `getAll()` | unchanged (JSON export). *new* `getAllActive()` for `getActiveCategories`, `getRecentEntriesByCategory` and `getActiveEventTypesForExport` (P-10) |
 | `EventEntryDao.observeAll()` → rename **`observeForActiveEvents()`** | `SELECT e.* FROM event_entries e JOIN event_types t ON t.id = e.eventTypeId WHERE t.archivedAt IS NULL ORDER BY e.createdAt DESC` |
 | `getRecent(limit)` | the same join and filter, **then** `LIMIT` |
 | `getRecentByEventType(id, limit)` | query unchanged; the repository returns an empty list when that event is archived |
@@ -143,7 +155,7 @@ existing read path return active events only. After this spec, setting the colum
   mapped in `EventTypeEntity.toDomain`. `EventType.toEntity()` passes it through (a new event
   is inserted with `NULL`).
 - `EventTypeDao.setArchivedAt(id: Long, archivedAt: Long?)` —
-  `@Query("UPDATE event_types SET archivedAt = :archivedAt WHERE id = :id")`.
+  `@Query("UPDATE event_types SET archivedAt = :archivedAt WHERE id = :id AND (archivedAt IS NULL OR :archivedAt IS NULL)")`.
 - `saveEventType` must already be the targeted update of ADH-01 (ARC-D5). If ADH-01 has not
   landed, do it as part of this spec.
 - Rename the two DAO methods and their call sites (`EventRepository.kt:48`, `:166`), and
@@ -205,13 +217,13 @@ FND-01, ADH-01.
 P-10 (the ZIP-of-CSV export skips archived events) — on its default.
 
 ### 11. Acceptance criteria
-- [ ] Schema JSON committed; migration test green; upgrade over real data verified.
-- [ ] Every query in §3's table behaves as listed (tests).
-- [ ] No DAO or repository method whose name says "all" filters out archived events.
-- [ ] No write path other than `setArchivedAt` can change `archivedAt` (test, mutation-checked).
-- [ ] A hand-archived event disappears from every surface listed in §8 and nothing crashes.
-- [ ] JSON export carries the property; SQLite backup/restore round-trips an archived event.
-- [ ] `event_entries` and its queries by event are unchanged.
+- [x] Schema JSON committed; migration test green; upgrade from the previous build verified (emulator, 1,200 seeded entries; not yet the owner's phone).
+- [x] Every query in §3's table behaves as listed (tests).
+- [x] No DAO or repository method whose name says "all" filters out archived events.
+- [x] No write path other than `setArchivedAt` can change `archivedAt` (test, mutation-checked).
+- [x] A hand-archived event disappears from every surface listed in §8 and nothing crashes.
+- [x] JSON export carries the property; SQLite backup/restore round-trips an archived event.
+- [x] `event_entries` and its queries by event are unchanged.
 
 ---
 
@@ -372,7 +384,7 @@ None beyond ARC-01. Three reminder DAO queries, no schema change.
 - **"Time since last entry" reminders** linked to the event are turned off like the others;
   nothing re-arms them while archived because no entry can be logged.
 - **Log Entry shortcut, reminder editor picker, both widget pickers** are built on
-  `observeAllEventTypes()` → archived events are absent with no further work.
+  `observeActiveEventTypes()` → archived events are absent with no further work.
 - **`EventsViewModel` is not touched** — it stays free of the reminder and widget
   dependencies removed in audit D8.
 - **Charts / AGG**: nothing is processed for an archived event; AGG specs need no special case.

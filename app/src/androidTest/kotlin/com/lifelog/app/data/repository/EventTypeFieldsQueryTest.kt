@@ -27,7 +27,7 @@ import java.util.concurrent.Executor
 /**
  * P1, both halves, against a real device database.
  *
- * [EventRepository.observeAllEventTypes] used to call `getByEventType` inside its
+ * [EventRepository.observeActiveEventTypes] used to call `getByEventType` inside its
  * `combine` transform — one `event_fields` query per event type, re-run on every
  * emission of any combined flow, on a path six screens and widgets subscribe to.
  * And because the transform's inputs only observed `event_types`/`event_entries`,
@@ -89,14 +89,14 @@ class EventTypeFieldsQueryTest {
     private fun fieldReads(): List<String> = queryLog.filter { it.contains("FROM event_fields") }
 
     @Test
-    fun observeAllEventTypes_readsAllFieldsInOneQuery_regardlessOfEventTypeCount() = runBlocking {
+    fun observeActiveEventTypes_readsAllFieldsInOneQuery_regardlessOfEventTypeCount() = runBlocking {
         repeat(5) { i ->
             val typeId = seedType("Type $i")
             seedField(typeId, "Field $i", "TEXT")
         }
 
         queryLog.clear()
-        val types = withTimeout(TIMEOUT_MS) { repo.observeAllEventTypes().first() }
+        val types = withTimeout(TIMEOUT_MS) { repo.observeActiveEventTypes().first() }
 
         assertEquals(5, types.size)
         assertTrue("each type should carry its own field", types.all { it.fields.size == 1 })
@@ -108,7 +108,7 @@ class EventTypeFieldsQueryTest {
     }
 
     @Test
-    fun observeAllEventTypes_groupsFieldsByOwningType_inSortOrder() = runBlocking {
+    fun observeActiveEventTypes_groupsFieldsByOwningType_inSortOrder() = runBlocking {
         val meal = seedType("Meal")
         val walk = seedType("Walk")
         val fasting = seedType("Fasting") // defines no fields at all
@@ -119,7 +119,7 @@ class EventTypeFieldsQueryTest {
         seedField(meal, "Meal Type", "CHOICE", sortOrder = 0)
         seedField(meal, "Calories", "NUMERIC", sortOrder = 1)
 
-        val byName = withTimeout(TIMEOUT_MS) { repo.observeAllEventTypes().first() }
+        val byName = withTimeout(TIMEOUT_MS) { repo.observeActiveEventTypes().first() }
             .associateBy { it.name }
 
         assertEquals(
@@ -139,7 +139,7 @@ class EventTypeFieldsQueryTest {
 
         val emissions = Channel<List<EventType>>(Channel.UNLIMITED)
         val collector = launch(Dispatchers.IO) {
-            repo.observeAllEventTypes().collect { emissions.send(it) }
+            repo.observeActiveEventTypes().collect { emissions.send(it) }
         }
         try {
             // Taking the first emission before writing proves the collector is live
@@ -182,7 +182,7 @@ class EventTypeFieldsQueryTest {
     }
 
     @Test
-    fun getAllEventTypesForExport_carriesFieldsAndCounts_withoutPerTypeQueries() = runBlocking {
+    fun getActiveEventTypesForExport_carriesFieldsAndCounts_withoutPerTypeQueries() = runBlocking {
         val meal = seedType("Meal")
         val walk = seedType("Walk")
         seedType("Fasting") // no fields, no entries
@@ -192,7 +192,7 @@ class EventTypeFieldsQueryTest {
         db.eventEntryDao().insert(EventEntryEntity(eventTypeId = meal))
 
         queryLog.clear()
-        val exported = withTimeout(TIMEOUT_MS) { repo.getAllEventTypesForExport() }
+        val exported = withTimeout(TIMEOUT_MS) { repo.getActiveEventTypesForExport() }
             .associateBy { it.name }
 
         assertEquals(listOf("Calories"), exported.getValue("Meal").fields.map { it.name })

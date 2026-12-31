@@ -46,6 +46,22 @@ class MigrationTest {
     }
 
     @Test
+    fun migration1To2_addsArchivedAtAsNull_andChangesNothingElse() {
+        val before = helper.createDatabase(DB, 1).use { db ->
+            seedV1(db)
+            db.dumpSeededTables()
+        }
+
+        val after = helper.runMigrationsAndValidate(DB, 2, true, *ALL_MIGRATIONS)
+            .use { it.dumpSeededTables() }
+
+        val expected = before + (
+            "event_types" to before.getValue("event_types").map { it + ("archivedAt" to null) }
+        )
+        assertEquals(expected, after)
+    }
+
+    @Test
     fun registryIsContiguous() {
         assertEquals(
             (1 until LifeLogDatabase.SCHEMA_VERSION).map { it to it + 1 },
@@ -86,6 +102,18 @@ class MigrationTest {
 
     private fun migrateToCurrent(): SupportSQLiteDatabase =
         helper.runMigrationsAndValidate(DB, LifeLogDatabase.SCHEMA_VERSION, true, *ALL_MIGRATIONS)
+
+    /** Every row of every table, by column name. */
+    private fun SupportSQLiteDatabase.dumpSeededTables(): Map<String, List<Map<String, String?>>> =
+        SEEDED_V1_ROWS.mapValues { (table, _) ->
+            query("SELECT * FROM `$table` ORDER BY id").use { c ->
+                buildList {
+                    while (c.moveToNext()) {
+                        add((0 until c.columnCount).associate { c.getColumnName(it) to c.getString(it) })
+                    }
+                }
+            }
+        }
 
     private fun assertSeededRowCounts(db: SupportSQLiteDatabase) {
         val counts = SEEDED_V1_ROWS.mapValues { (table, _) ->

@@ -22,8 +22,18 @@ data class LatestEntryByType(
 @Dao
 interface EventTypeDao {
 
+    @Query("SELECT * FROM event_types WHERE archivedAt IS NULL ORDER BY name ASC")
+    fun observeActive(): Flow<List<EventTypeEntity>>
+
+    /** For resolving an event's name or colour by id. A list of events to show wants [observeActive]. */
     @Query("SELECT * FROM event_types ORDER BY name ASC")
-    fun observeAll(): Flow<List<EventTypeEntity>>
+    fun observeAllIncludingArchived(): Flow<List<EventTypeEntity>>
+
+    @Query("SELECT * FROM event_types WHERE archivedAt IS NOT NULL ORDER BY archivedAt DESC")
+    fun observeArchived(): Flow<List<EventTypeEntity>>
+
+    @Query("SELECT COUNT(*) FROM event_types WHERE archivedAt IS NOT NULL")
+    fun observeArchivedCount(): Flow<Int>
 
     @Query("SELECT * FROM event_types WHERE id = :id")
     suspend fun getById(id: Long): EventTypeEntity?
@@ -56,6 +66,18 @@ interface EventTypeDao {
         updatedAt: Long
     )
 
+    /**
+     * The only write to `archivedAt`. Null makes the event active again; archiving an
+     * event that is already archived keeps the original time.
+     */
+    @Query(
+        """
+        UPDATE event_types SET archivedAt = :archivedAt
+        WHERE id = :id AND (archivedAt IS NULL OR :archivedAt IS NULL)
+        """
+    )
+    suspend fun setArchivedAt(id: Long, archivedAt: Long?)
+
     @Query("DELETE FROM event_types WHERE id = :id")
     suspend fun deleteById(id: Long)
 
@@ -84,12 +106,16 @@ interface EventTypeDao {
      * One-shot counterpart to [observeEntryCounts], for the export path — same
      * GROUP BY, so types with zero entries are absent and callers default to 0.
      * Reading all counts at once is what keeps
-     * [com.lifelog.app.data.repository.EventRepository.getAllEventTypesForExport]
+     * [com.lifelog.app.data.repository.EventRepository.getActiveEventTypesForExport]
      * off a per-type [getEntryCount] call.
      */
     @Query("SELECT eventTypeId, COUNT(*) AS count FROM event_entries GROUP BY eventTypeId")
     suspend fun getEntryCounts(): List<EntryCountByType>
 
+    /** Every event, archived ones included: the full-table exports. */
     @Query("SELECT * FROM event_types ORDER BY id ASC")
     suspend fun getAll(): List<EventTypeEntity>
+
+    @Query("SELECT * FROM event_types WHERE archivedAt IS NULL ORDER BY id ASC")
+    suspend fun getAllActive(): List<EventTypeEntity>
 }

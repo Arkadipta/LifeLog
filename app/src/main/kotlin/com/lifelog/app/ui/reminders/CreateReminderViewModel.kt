@@ -54,7 +54,7 @@ class CreateReminderViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            eventRepository.observeAllEventTypes().collect { types ->
+            eventRepository.observeActiveEventTypes().collect { types ->
                 _state.update { it.copy(eventTypes = types) }
             }
         }

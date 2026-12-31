@@ -46,6 +46,7 @@ fun EventTypeEntity.toDomain(
     fields = fields,
     createdAt = createdAt,
     updatedAt = updatedAt,
+    archivedAt = archivedAt,
     entryCount = entryCount,
     lastEntryAt = lastEntryAt
 )
@@ -58,7 +59,8 @@ fun EventType.toEntity() = EventTypeEntity(
     colorArgb = colorArgb,
     iconName = iconName,
     createdAt = createdAt,
-    updatedAt = updatedAt
+    updatedAt = updatedAt,
+    archivedAt = archivedAt
 )
 
 fun EventFieldEntity.toDomain() = EventField(

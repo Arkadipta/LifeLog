@@ -1,6 +1,7 @@
 package com.lifelog.app.data.db
 
 import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 /*
  * The schema history since the 1.0 baseline. Rules for every change to it:
@@ -22,8 +23,15 @@ import androidx.room.migration.Migration
  *    shape no later build expects.
  */
 
+/** Archiving: `event_types.archivedAt`, null for every existing event. */
+private val MIGRATION_1_2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE event_types ADD COLUMN archivedAt INTEGER")
+    }
+}
+
 /** Every schema step since the 1.0 baseline, in order. See the rules above. */
-val ALL_MIGRATIONS: Array<Migration> = arrayOf()
+val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2)
 
 /**
  * Room's identity hash for every schema version this app has shipped, by version.
@@ -33,5 +41,6 @@ val ALL_MIGRATIONS: Array<Migration> = arrayOf()
  * backup only when both match.
  */
 val KNOWN_SCHEMA_HASHES: Map<Int, String> = mapOf(
-    1 to "2a727314c2739a8a814b461b6f56aebb"
+    1 to "2a727314c2739a8a814b461b6f56aebb",
+    2 to "598dcec27d0ae7777df983254bcb37a7"
 )

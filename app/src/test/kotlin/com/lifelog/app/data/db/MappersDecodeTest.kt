@@ -3,6 +3,7 @@ package com.lifelog.app.data.db
 import com.lifelog.app.data.db.entity.ChartConfigEntity
 import com.lifelog.app.data.db.entity.EventEntryEntity
 import com.lifelog.app.data.db.entity.EventFieldEntity
+import com.lifelog.app.data.db.entity.EventTypeEntity
 import com.lifelog.app.data.db.entity.ReminderEntity
 import com.lifelog.app.domain.model.BucketUnit
 import com.lifelog.app.domain.model.ChartType
@@ -25,6 +26,20 @@ import org.junit.Test
  * mapper and with it every screen reading the table.
  */
 class MappersDecodeTest {
+
+    // ── EventTypeEntity ──────────────────────────────────────────────────────
+
+    @Test
+    fun `an event's archive time survives the round trip through the domain`() {
+        val archived = EventTypeEntity(id = 3, name = "Mood", colorArgb = 1, archivedAt = 5_000L)
+        assertEquals(5_000L, archived.toDomain().archivedAt)
+        assertTrue(archived.toDomain().isArchived)
+        assertEquals(archived, archived.toDomain().toEntity())
+
+        val active = archived.copy(archivedAt = null)
+        assertFalse(active.toDomain().isArchived)
+        assertEquals(active, active.toDomain().toEntity())
+    }
 
     // ── EventFieldEntity ─────────────────────────────────────────────────────
 
