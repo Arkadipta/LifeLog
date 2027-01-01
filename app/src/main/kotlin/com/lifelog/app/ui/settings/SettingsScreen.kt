@@ -69,12 +69,14 @@ import java.util.Locale
 fun SettingsScreen(
     onNavigateBack: () -> Unit,
     onNavigateToImport: () -> Unit,
+    onNavigateToArchivedEvents: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val prefs by viewModel.prefs.collectAsStateWithLifecycle()
     val exportState by viewModel.exportState.collectAsStateWithLifecycle()
     val restoreState by viewModel.restoreState.collectAsStateWithLifecycle()
     val autoBackups by viewModel.autoBackups.collectAsStateWithLifecycle()
+    val archivedEventCount by viewModel.archivedEventCount.collectAsStateWithLifecycle()
     val backupLocation by viewModel.backupLocationStatus.collectAsStateWithLifecycle()
     val systemInDarkTheme = isSystemInDarkTheme()
 
@@ -163,6 +165,22 @@ fun SettingsScreen(
                         subtitle = "Use colors from your wallpaper (Android 12+)",
                         checked = prefs.useDynamicColor,
                         onCheckedChange = viewModel::setDynamicColor
+                    )
+                }
+            }
+
+            // ── Events ────────────────────────────────────────────────────────
+            item { SettingsSectionLabel("Events") }
+            item {
+                SettingsGroup {
+                    SettingsClickItem(
+                        title = "Archived events",
+                        subtitle = when (val count = archivedEventCount) {
+                            null -> " " // keeps the row's height while the count loads
+                            0 -> "None"
+                            else -> "$count archived"
+                        },
+                        onClick = onNavigateToArchivedEvents
                     )
                 }
             }

@@ -61,6 +61,24 @@ interface ReminderDao {
         return ids
     }
 
+    @Query("SELECT id FROM reminders WHERE eventTypeId = :eventTypeId AND isActive = 1")
+    suspend fun getActiveIdsByEventType(eventTypeId: Long): List<Long>
+
+    @Query("UPDATE reminders SET isActive = 0 WHERE eventTypeId = :eventTypeId AND isActive = 1")
+    suspend fun deactivateByEventType(eventTypeId: Long)
+
+    /**
+     * Turn off every active reminder linked to [eventTypeId], keeping the link, and
+     * return the ids that were on: those are the alarms to cancel, and what undoing
+     * an archive turns back on.
+     */
+    @Transaction
+    suspend fun deactivateForEventType(eventTypeId: Long): List<Long> {
+        val ids = getActiveIdsByEventType(eventTypeId)
+        deactivateByEventType(eventTypeId)
+        return ids
+    }
+
     @Query("SELECT COUNT(*) FROM reminders WHERE eventTypeId = :eventTypeId AND isActive = 1")
     fun observeActiveCountByEventType(eventTypeId: Long): Flow<Int>
 }

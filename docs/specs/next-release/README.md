@@ -250,7 +250,7 @@ honour the first; each spec's §7 says how):
 | ~~CF-11~~ | ~~History-aware read paths~~ | — | — | withdrawn 2026-11-17 |
 | **ARC-01** | Archive data layer | FND-01, ADH-01 | `event_types.archivedAt` (v2) | ✅ 2026-12-31 |
 | ~~ARC-02~~ | ~~Long-press action menu foundation~~ | — | — | withdrawn 2026-10-10 |
-| **ARC-03** | Event archiving | ARC-01 | none | ⬜ |
+| **ARC-03** | Event archiving | ARC-01 | none | ✅ 2027-01-02 |
 | ~~ARC-04~~ | ~~Entry archiving~~ | — | — | withdrawn 2026-10-10 |
 | **AGG-01** | Aggregation disclosure | — | none | ✅ 2026-12-31 |
 | **AGG-02** | All-points mode for line charts *(opens with a performance gate; shelved if it fails)* | AGG-01 | none (`ChartConfig` JSON field) | ⬜ |

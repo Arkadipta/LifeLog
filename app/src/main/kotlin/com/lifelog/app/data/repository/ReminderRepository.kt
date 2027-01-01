@@ -68,6 +68,17 @@ class ReminderRepository @Inject constructor(
     suspend fun detachFromEventType(eventTypeId: Long): List<Long> =
         reminderDao.detachFromEventType(eventTypeId)
 
+    /**
+     * Turn off the active reminders linked to [eventTypeId] without unlinking them,
+     * returning their ids. Part of archiving — see ReminderCoordinator.deactivateForEventType.
+     */
+    suspend fun deactivateForEventType(eventTypeId: Long): List<Long> =
+        reminderDao.deactivateForEventType(eventTypeId)
+
+    /** Whether [eventTypeId] is an archived event. False for no event, and for one that is gone. */
+    suspend fun isEventArchived(eventTypeId: Long?): Boolean =
+        eventTypeId != null && eventTypeDao.getById(eventTypeId)?.archivedAt != null
+
     /** Live count of active reminders linked to [eventTypeId] (delete-dialog disclosure). */
     fun observeActiveCountForEventType(eventTypeId: Long): Flow<Int> =
         reminderDao.observeActiveCountByEventType(eventTypeId)

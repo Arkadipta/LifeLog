@@ -59,6 +59,7 @@ import com.lifelog.app.ui.ReadableWidth
 import com.lifelog.app.ui.WindowLayout
 import com.lifelog.app.ui.components.EmptyStatePlaceholder
 import com.lifelog.app.ui.csvimport.ImportCsvScreen
+import com.lifelog.app.ui.events.ArchivedEventsScreen
 import com.lifelog.app.ui.events.CreateEventScreen
 import com.lifelog.app.ui.events.EntryFormMode
 import com.lifelog.app.ui.events.EntryFormSheet
@@ -98,6 +99,7 @@ sealed class Screen(val route: String, val label: String) {
 
     // Settings
     object Settings : Screen("settings", "Settings")
+    object ArchivedEvents : Screen("settings/archived-events", "Archived events")
 }
 
 data class BottomNavItem(
@@ -406,7 +408,19 @@ fun AppNavigation(
                         ReadableWidth {
                             SettingsScreen(
                                 onNavigateBack = { navController.popBackStack() },
-                                onNavigateToImport = { navController.navigate(Screen.ImportCsv.route) }
+                                onNavigateToImport = { navController.navigate(Screen.ImportCsv.route) },
+                                onNavigateToArchivedEvents = {
+                                    navController.navigate(Screen.ArchivedEvents.route)
+                                }
+                            )
+                        }
+                    }
+
+                    composable(Screen.ArchivedEvents.route) {
+                        ReadableWidth {
+                            ArchivedEventsScreen(
+                                onNavigateBack = { navController.popBackStack() },
+                                onNavigateToEvent = { id -> navController.navigate(Screen.EventDetail.route(id)) }
                             )
                         }
                     }

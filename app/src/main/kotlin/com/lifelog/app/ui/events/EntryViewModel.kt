@@ -29,6 +29,8 @@ data class EntryFormState(
     val existingEntryId: Long = 0L,
     /** The event type (or the entry being edited) no longer exists — the form cannot save. */
     val eventTypeMissing: Boolean = false,
+    /** The event is archived and takes no new entries. Never set when editing an existing one. */
+    val eventTypeArchived: Boolean = false,
     val errorMessage: String? = null,
     /** Ids of required fields ([EventField.isRequired]) left empty by the last save attempt. */
     val fieldErrors: Set<Long> = emptySet()
@@ -95,7 +97,11 @@ class EntryViewModel @Inject constructor(
         _state.value = EntryFormState()
         viewModelScope.launch {
             val eventType = repository.getEventType(eventTypeId)
-            _state.update { it.copy(eventType = eventType, eventTypeMissing = eventType == null) }
+            _state.update {
+                // An archived event is not put in the state: without one the form cannot save.
+                if (eventType?.isArchived == true) it.copy(eventTypeArchived = true)
+                else it.copy(eventType = eventType, eventTypeMissing = eventType == null)
+            }
         }
     }
 

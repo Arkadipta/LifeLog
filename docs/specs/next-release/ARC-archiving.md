@@ -237,6 +237,18 @@ long-press. The id is retired.
 
 ## ARC-03 — Event archiving
 
+*Corrected 2027-01-02 (implementation). P-06 and P-29 were built on their defaults. What the
+first draft did not cover:*
+- *Snooze also turns a reminder on, so it needs the activation guard too: archiving an event
+  while its reminder is ringing and then tapping Snooze would have left that reminder active.
+  `ReminderCoordinator.snooze` now does nothing for an archived event.*
+- *The entry list keeps its first visible item in place by key, so charts returning on
+  unarchive would land above the visible area. The screen scrolls them into view when the list
+  is at its top.*
+- *The "Archived Oct 3" chip adds the year when it is not the current one.*
+- *Undo does not survive rotation: the snackbar goes, the event stays archived, and Unarchive
+  is the way back (reminders then stay off, as for any late undo).*
+
 ### 1. Objective
 Archive an event from its detail screen's overflow menu, undo it, find archived events again,
 and unarchive them — with reminders, widgets and charts behaving as decided.
@@ -346,7 +358,7 @@ and unarchive them — with reminders, widgets and charts behaving as decided.
   items keyed on `eventType?.isArchived`. `leadingItemCount` already follows
   `showChartCarousel` (:144), so jump-to-date keeps working.
 - **Activation guard** — in `ReminderCoordinator`, the one object that owns reminder state:
-  `setActive(reminder, isActive = true)` and `save(reminder)` for a reminder with
+  `snooze(id)`, `setActive(reminder, isActive = true)` and `save(reminder)` for a reminder with
   `isActive == true` first ask `reminderRepository.isEventArchived(reminder.eventTypeId)` (a
   by-id read through the `eventTypeDao` the repository already holds; `false` for a null or
   missing id). If archived: `setActive` changes nothing and returns `false`; `save` persists
@@ -423,13 +435,13 @@ notification).
 Decided and applied: P-07, P-08, P-09.
 
 ### 11. Acceptance criteria
-- [ ] Archive and Unarchive are in Event Detail's overflow menu; nothing was added to the Events list or the Timeline.
-- [ ] An archived event shows a banner, no add-entry button and no charts; its chart configurations survive a round trip.
-- [ ] Linked active reminders are turned off on archive with their alarms cancelled; Undo restores exactly them.
-- [ ] No reminder linked to an archived event can be active (list switch and editor save both guarded, test).
-- [ ] An archived event receives no new entries from any entry point; quick-add widgets stay bound.
-- [ ] Archived events can be found and reopened from Settings → Archived events.
-- [ ] No long-press was introduced.
+- [x] Archive and Unarchive are in Event Detail's overflow menu; nothing was added to the Events list or the Timeline.
+- [x] An archived event shows a banner, no add-entry button and no charts; its chart configurations survive a round trip.
+- [x] Linked active reminders are turned off on archive with their alarms cancelled; Undo restores exactly them.
+- [x] No reminder linked to an archived event can be active (list switch, editor save and snooze all guarded; tests, mutation-checked).
+- [x] An archived event receives no new entries from any entry point; quick-add widgets stay bound.
+- [x] Archived events can be found and reopened from Settings → Archived events.
+- [x] No long-press was introduced.
 
 ---
 

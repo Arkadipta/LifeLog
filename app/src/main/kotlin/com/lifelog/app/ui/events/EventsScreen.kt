@@ -3,6 +3,8 @@ package com.lifelog.app.ui.events
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
@@ -228,12 +230,15 @@ private fun EventSortAction(
     }
 }
 
+/** One event in a list. [trailingChip] is a second label after the entry count. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun EventTypeCard(
+internal fun EventTypeCard(
     eventType: EventType,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    selected: Boolean = false
+    selected: Boolean = false,
+    trailingChip: String? = null
 ) {
     val color = Color(eventType.colorArgb)
 
@@ -278,18 +283,28 @@ private fun EventTypeCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Row(
+                // Wraps, so that a long tag cannot squeeze out what follows it.
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(Spacing.xs)
                 ) {
                     if (eventType.category.isNotBlank()) {
-                        LabelChip(eventType.category)
+                        LabelChip(eventType.category, Modifier.align(Alignment.CenterVertically))
                     }
                     Text(
                         text = formatEntryCount(eventType.entryCount),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.align(Alignment.CenterVertically)
                     )
+                    if (trailingChip != null) {
+                        LabelChip(
+                            trailingChip,
+                            Modifier.align(Alignment.CenterVertically),
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }

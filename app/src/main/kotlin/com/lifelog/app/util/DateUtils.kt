@@ -35,6 +35,7 @@ internal fun displayFormatter(pattern: String, locale: Locale): DateTimeFormatte
 
 private val dateTimeFormat = displayFormatter("MMM d, yyyy  h:mm a", Locale.getDefault())
 private val dateFormat = displayFormatter("MMM d, yyyy", Locale.getDefault())
+private val dayMonthFormat = displayFormatter("MMM d", Locale.getDefault())
 private val timeFormat = displayFormatter("h:mm a", Locale.getDefault())
 private val clock12Format = displayFormatter("h:mm", Locale.getDefault())
 private val clock24Format = displayFormatter("HH:mm", Locale.getDefault())
@@ -46,6 +47,12 @@ private fun Long.atSystemZone() = Instant.ofEpochMilli(this).atZone(ZoneId.syste
 
 fun Long.toDisplayDateTime(): String = dateTimeFormat.format(atSystemZone())
 fun Long.toDisplayDate(): String = dateFormat.format(atSystemZone())
+
+/** "Oct 3", with the year added when it is not the year of [now]. */
+fun Long.toShortDisplayDate(now: Long = System.currentTimeMillis()): String =
+    if (atSystemZone().year == now.atSystemZone().year) dayMonthFormat.format(atSystemZone())
+    else toDisplayDate()
+
 fun Long.toDisplayTime(): String = timeFormat.format(atSystemZone())
 
 /**

@@ -30,6 +30,11 @@ import javax.inject.Singleton
  * rule regenerates its regular occurrence in [onFired] when the deferred alarm actually rings,
  * and no UI reads the column (the Reminders list describes the rule; the alarm screen's "Next"
  * label recomputes from it) — only the scheduler and the bulk reconcile do.
+ *
+ * **A reminder linked to an archived event is never active.** Archiving turns them off
+ * ([deactivateForEventType]), and the transitions that could turn one on — [save], [snooze]
+ * and [setActive] — refuse to while the event is archived: the event accepts no new entries,
+ * so the reminder would only ring for something the user cannot log.
  */
 @Singleton
 class ReminderCoordinator @Inject constructor(
@@ -48,6 +53,8 @@ class ReminderCoordinator @Inject constructor(
      * is **cancelled** rather than left alone: an edit reuses the reminder's id, so the alarm
      * armed for the previous schedule survives otherwise and rings at the old time carrying
      * the new title. Same for editing a reminder that is currently switched off.
+     *
+     * A reminder linked to an archived event is stored switched off, whatever [reminder] says.
      */
     suspend fun save(reminder: Reminder, eventDateTime: Long? = null): Long = rearmMutex.withLock {
         val now = System.currentTimeMillis()
@@ -58,8 +65,9 @@ class ReminderCoordinator @Inject constructor(
         )
         // A dormant TIME_SINCE_LAST reminder stores `now`: it arms from onEntryLogged, never
         // from this column, and a stale past epoch would only invite a bulk pass to "recover" it.
-        val id = reminderRepository.save(reminder.copy(nextTriggerAt = trigger ?: now))
-        if (trigger != null && reminder.isActive) {
+        val isActive = reminder.isActive && !reminderRepository.isEventArchived(reminder.eventTypeId)
+        val id = reminderRepository.save(reminder.copy(nextTriggerAt = trigger ?: now, isActive = isActive))
+        if (trigger != null && isActive) {
             reminderScheduler.schedule(reminder.copy(id = id, nextTriggerAt = trigger))
         } else {
             reminderScheduler.cancel(id)
@@ -96,9 +104,12 @@ class ReminderCoordinator @Inject constructor(
      * A one-shot is inactive by the time it gets here ([onFired] retires it the instant it
      * rings, before the user can reach the button) and [ReminderScheduler.schedule] refuses
      * inactive reminders, so it is re-activated first; that is a no-op for recurring rules.
+     *
+     * Does nothing when the event was archived while the reminder was ringing.
      */
     suspend fun snooze(reminderId: Long) = rearmMutex.withLock {
         val reminder = reminderRepository.getById(reminderId) ?: return@withLock
+        if (reminderRepository.isEventArchived(reminder.eventTypeId)) return@withLock
         val snoozeUntil = System.currentTimeMillis() + reminder.snoozeMinutes * 60_000L
         reminderRepository.updateNextTrigger(reminderId, snoozeUntil)
         reminderRepository.setActive(reminderId, true)
@@ -110,9 +121,13 @@ class ReminderCoordinator @Inject constructor(
      * still-future stored trigger and recomputes an elapsed one — arming a past epoch would make
      * the alarm ring the moment the switch flips. Both fields are persisted before arming: the
      * receiver re-reads the row when the alarm fires and stays silent if it still looks inactive.
+     *
+     * Returns false, having changed nothing, when asked to turn on a reminder whose event is
+     * archived; true otherwise.
      */
-    suspend fun setActive(reminder: Reminder, isActive: Boolean) = rearmMutex.withLock {
+    suspend fun setActive(reminder: Reminder, isActive: Boolean): Boolean = rearmMutex.withLock {
         if (isActive) {
+            if (reminderRepository.isEventArchived(reminder.eventTypeId)) return@withLock false
             val armed = reminder.reactivated()
             reminderRepository.updateNextTrigger(armed.id, armed.nextTriggerAt)
             reminderRepository.setActive(armed.id, true)
@@ -121,6 +136,7 @@ class ReminderCoordinator @Inject constructor(
             reminderRepository.setActive(reminder.id, false)
             reminderScheduler.cancel(reminder.id)
         }
+        true
     }
 
     /** Cancel the alarm before dropping the row, so no armed alarm outlives its reminder. */
@@ -200,6 +216,18 @@ class ReminderCoordinator @Inject constructor(
             reminderRepository.detachFromEventType(eventTypeId).forEach { id ->
                 reminderScheduler.cancel(id)
             }
+        }
+    }
+
+    /**
+     * Event archiving: switch off the event's active reminders and cancel their alarms.
+     * Unlike [detachFromEventType] they stay linked, since archiving is reversible. Returns
+     * the ids that were on, so that undoing the archive can pass exactly those to
+     * [setActive] — after the event is unarchived, or it refuses them.
+     */
+    suspend fun deactivateForEventType(eventTypeId: Long): List<Long> = rearmMutex.withLock {
+        reminderRepository.deactivateForEventType(eventTypeId).also { ids ->
+            ids.forEach { reminderScheduler.cancel(it) }
         }
     }
 }
