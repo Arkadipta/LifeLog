@@ -237,7 +237,7 @@ honour the first; each spec's §7 says how):
 | **FND-01** | Room migration harness and restore hardening | — | none (infrastructure) | ✅ 2026-12-31 |
 | **ADH-01** | Event edits must not rewrite `createdAt` (targeted update) | — | none | ✅ 2026-12-31 |
 | **ADH-02** | A failed or interrupted restore must not damage the live database | FND-01 | none | ✅ 2026-12-31 |
-| **CF-01** | Expression parser | — | none | ⬜ |
+| **CF-01** | Expression parser | — | none | ✅ 2027-01-02 |
 | **CF-02** | Evaluator and dependency resolution (pointwise) | CF-01 | none | ⬜ |
 | **CF-03** | Computed-field persistence and model | FND-01 | `event_fields.computedSpecJson` | ⬜ |
 | **CF-04** | Read-path integration | CF-02, CF-03 | none | ⬜ |

@@ -197,9 +197,25 @@ message for an invalid rule.
   numbers too). `Double.toString` is the shortest decimal that identifies the double, i.e. the
   number the user sees and typed. **Do not** use the arithmetic shortcut
   `sign(x) * floor(abs(x) * 10^n + 0.5) / 10^n`: it returns `1` for
-  `round(0.49999999999999994)`, `2.34` for `round(2.345, 2)` (`2.345 * 100` is
-  `234.49999999999997`), changes whole numbers above 2^52, and overflows to "missing" for
-  large `x` (`round(1e300, 2)`), where the right answer is `x` itself.
+  `round(0.49999999999999994)`, `1` for `round(1.005, 2)` (`1.005 * 100` is
+  `100.49999999999999`), changes whole numbers above 2^52, and overflows to "missing" for
+  large `x` (`round(1e300, 10)`), where the right answer is `x` itself.
+
+**As built (2027-01-02)** — what the design above left open:
+- *Correction.* This section used `round(2.345, 2)` as the shortcut's failing case. It is not
+  one: `2.345 * 100` is `234.50000000000003`. `1.005` is, and the mutation check now names it.
+- `ExprLexer.tokenize` returns a `LexResult` (`Ok(tokens)` or `Error(ParseError)`). It does not
+  apply the length limit; `ExprParser` does.
+- `Token.text` is the source exactly as written, brackets and spaces included;
+  `Token.fieldName` and `Token.fieldId` give what it refers to. `IDENT` is an identifier
+  followed by `(`, with or without spaces between; any other identifier is a `FIELD_NAME`.
+- `ParseError.detail` is the finished sentence in the tone of CF-05's table, and counts
+  positions from 1 (`position` itself stays 0-based). An error at the end of the text has
+  `position = source.length`; `BAD_ARGUMENT` is positioned at the argument.
+- A level of nesting is a parenthesis, a call, a unary minus or an exponent; 50 are allowed.
+- An id with more digits than a `Long` holds is `UNEXPECTED_TOKEN`. Letters and digits are
+  ASCII only, so a field called "Größe" has to be written `[Größe]`.
+- Functions never return `-0.0`: it would be displayed as "-0".
 
 ### 5. Data model / persistence changes
 None.
@@ -225,7 +241,7 @@ JVM, `app/src/test/kotlin/com/lifelog/app/domain/compute/`:
   `round(-2.345, 2) → -2.35`, `round(1.005, 2) → 1.01`, `round(0.49999999999999994) → 0`,
   `round(1e300, 2) → 1e300`, `round(4503599627370497) →` itself, `round(-0.4) → 0` and not
   `-0`); names unique and lowercase; every entry has non-blank signature/summary/example.
-  Mutation check: put the arithmetic shortcut back → the `2.345` and `0.4999…` cases fail.
+  Mutation check: put the arithmetic shortcut back → the `1.005` and `0.4999…` cases fail.
 
 ### 9. Dependencies
 None.
@@ -235,10 +251,10 @@ P-04 (`coalesce`) — on its default. P-02 is decided: `log` is the natural loga
 and `log(x, base)` stay as conveniences.
 
 ### 11. Acceptance criteria
-- [ ] All three test classes pass under `./gradlew :app:testDebugUnitTest`.
-- [ ] `domain/compute/` has no `android.*`, `androidx.*` or Room import.
-- [ ] The brief's example formula parses exactly as typed.
-- [ ] Parsing never throws for any input string (errors are values).
+- [x] All three test classes pass under `./gradlew :app:testDebugUnitTest`.
+- [x] `domain/compute/` has no `android.*`, `androidx.*` or Room import.
+- [x] The brief's example formula parses exactly as typed.
+- [x] Parsing never throws for any input string (errors are values).
 
 ---
 
@@ -306,7 +322,13 @@ object ComputedGraph {
 - One `DoubleArray` per tree node per evaluation is fine at this scale (an event with 10 000
   entries and five formulas is well under a millisecond per node); do not optimise further.
 - `evaluateAll` walks `resolve(exprs).order`, filling the `computed` map as it goes.
-- Recursion depth is bounded by the parser's nesting cap.
+- Recursion depth is bounded by the parser's limits, but not by the nesting cap alone: `1+1+1+…`
+  is not nested, yet its tree is as deep as the sum is long (about 500 levels in 1 000
+  characters). That is safe to recurse over.
+- From CF-01: a number of more than about 308 digits parses to `Num(Infinity)`, so literals need
+  the not-finite → `NaN` normalisation too (otherwise `1 / <huge>` is `0`). Operators can
+  produce `-0.0` (`0 * -1`), which would be displayed as "-0"; add `0.0` to the result, as the
+  functions do. `POW` and `pow()` should share one implementation.
 
 ### 5. Data model / persistence changes
 None.
