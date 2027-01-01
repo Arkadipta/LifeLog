@@ -83,7 +83,7 @@ the single-entry evaluation path honest about what it cannot compute.
 ### 2. Current implementation
 After CF-02 the evaluator already works column-by-column over an `EntryTable` ordered per
 CF-D5, but `FunctionKind` has one value (`POINTWISE`), every function is applied row by row,
-`ComputedFields.needsHistory` is always `false`, and `evaluateRow` evaluates every formula
+`ComputedFields` has no `needsHistory` yet, and `evaluateRow` evaluates every formula
 over a one-row table.
 
 Nothing in the app computes across entries today except chart bucketing

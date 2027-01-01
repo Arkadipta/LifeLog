@@ -240,7 +240,7 @@ honour the first; each spec's §7 says how):
 | **CF-01** | Expression parser | — | none | ✅ 2027-01-02 |
 | **CF-02** | Evaluator and dependency resolution (pointwise) | CF-01 | none | ✅ 2027-01-02 |
 | **CF-03** | Computed-field persistence and model | FND-01 | `event_fields.computedSpecJson` (v3) | ✅ 2027-01-02 |
-| **CF-04** | Read-path integration | CF-02, CF-03 | none | ⬜ |
+| **CF-04** | Read-path integration | CF-02, CF-03 | none | ✅ 2027-01-02 |
 | **CF-05** | Validation and save-path support | CF-02, CF-03 | none | ⬜ |
 | **CF-06** | Formula editor UI | CF-04, CF-05 | none | ⬜ |
 | **CF-07** | Display formatting and entry-form presentation | CF-04 | none | ⬜ |
@@ -362,7 +362,7 @@ dependencies beyond `room-testing` (FND-01) without an owner call.
 **R11 — Release (R8-minified) builds.** New `@Serializable` types rely on the library's own
 consumer rules (audit L8). CF-03 proved on a release build that the stored formula text
 survives an event edit. It could not prove the codec: nothing called it yet, so R8 removed it.
-CF-04, its first caller, has that check.
+CF-04, its first caller, did: a seeded formula shows its values in the minified build.
 
 **R12 — Widgets read through `LIMIT` queries.** Any filtering (archive) must be in SQL, before
 the limit. A `LIMIT` window is not an event's history, so widgets never show history-dependent
@@ -418,6 +418,12 @@ reset. Both backup rule files (`app/src/main/res/xml/backup_rules.xml`,
 preferences are probably not carried by Android backup or device transfer today. Read from the
 files, **not verified on a device**; if confirmed it is an `ADH` task (one line per rule file:
 `domain="file" path="datastore/user_preferences.preferences_pb"`), independent of this release.
+**Seen on the emulator during CF-04, and not caused by it:** a Timeline widget with many rows can
+fail to update. The system drops a live update that is too large (`TransactionTooLargeException`
+in the log), and the widget keeps its old content until the launcher reloads it. The build before
+CF-04 does this with 30 entries of three Number fields (591 KB) and with 50 entries of two
+(857 KB); 30 entries of two fields get through. `MAX_ENTRIES` is 50 (`widget/TimelineWidget.kt`).
+A computed field adds a line per entry, so it makes this more likely. A candidate `ADH` task.
 
 ---
 

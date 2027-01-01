@@ -622,6 +622,27 @@ spec on a non-numeric type (CF-03: "carried but ignored") is neither computed no
 Update the KDoc on `EntryRow` (`domain/model/EntryRow.kt`) and on `observeAllEntryRows` to say
 that a row's lazy read now also evaluates its event's pointwise formulas.
 
+**As built (2027-01-02)** — what differs from the design above, and what it left open:
+- *Correction: no `fingerprint`.* (fieldId, spec) pairs do not identify the results: retyping or
+  deleting an input field changes the values under unchanged formulas. `ComputedFields` has
+  `equals`/`hashCode` instead, over the states, the formula trees and the input fields they use.
+  `LazyEntryRow` compares that.
+- `needsHistory` is not there yet; it would have been a constant without a caller. CF-08 adds it.
+- `inputFieldIds` holds only the inputs a usable formula refers to.
+- `ComputedFields.merge(stored, results)` is the one merge, because `Mappers.kt` needs it as well
+  as the repository.
+- Paths 1 and 2 compile the field rows first and apply `distinctUntilChanged` to the result. A
+  rename or a new option therefore does not rebuild the entries, as before this spec; names
+  reach the screens through the event, not the entries.
+- Path 6 reads the fields of its one event, not the whole table.
+- A computed field whose formula is unreadable or does not parse is simply missing to its
+  siblings, whose state stays `OK`. Only cycles spread as `UNRESOLVABLE`.
+- Until CF-07 the entry form shows whatever is stored under a computed field's id. Saving the
+  entry drops it.
+- Performance, 5 000 entries without formulas, three opens each, skipped frames (– is none
+  logged, i.e. under 30): Timeline 31, 31, – before and 30, 30, – after; Event Detail 32, 31, 30
+  before and 30, 30, – after.
+
 ### 5. Data model / persistence changes
 None.
 
@@ -685,12 +706,12 @@ CF-02, CF-03.
 None.
 
 ### 11. Acceptance criteria
-- [ ] The seeded formula's values are visible on all six surfaces listed in §8 without any UI code change.
-- [ ] `getEntry` returns stored values only; `saveEntry` never writes a computed key (test + device dump).
-- [ ] With no computed fields anywhere, every read path does what it did before (tests + perf check).
-- [ ] The Timeline remains lazy with pointwise formulas (test, mutation-checked).
-- [ ] No read path throws for any broken spec.
-- [ ] Values stored under a deleted or retyped field's id never reach a formula (test).
+- [x] The seeded formula's values are visible on all six surfaces listed in §8 without any UI code change.
+- [x] `getEntry` returns stored values only; `saveEntry` never writes a computed key (test + device dump).
+- [x] With no computed fields anywhere, every read path does what it did before (tests + perf check).
+- [x] The Timeline remains lazy with pointwise formulas (test, mutation-checked).
+- [x] No read path throws for any broken spec.
+- [x] Values stored under a deleted or retyped field's id never reach a formula (test).
 
 ---
 
