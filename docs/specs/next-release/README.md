@@ -32,7 +32,7 @@ session continues the first.
 | [ARC-archiving.md](ARC-archiving.md) | Shared ARC design, ARC-01 and ARC-03 (ARC-02 and ARC-04 are withdrawn) |
 | [AGG-aggregation.md](AGG-aggregation.md) | Shared AGG design, AGG-01 … AGG-04 |
 | [CAL-calendar-sync.md](CAL-calendar-sync.md) | Shared CAL design, CAL-01 … CAL-06 |
-| [ADH-adhoc.md](ADH-adhoc.md) | Template for small tasks + ADH-01, ADH-02 |
+| [ADH-adhoc.md](ADH-adhoc.md) | Template for small tasks + ADH-01 … ADH-03 |
 
 **Path convention.** Source paths are relative to `app/src/main/kotlin/com/lifelog/app/` unless
 they start with `app/` or `gradle/`. Line numbers are as of the baseline commit and will drift;
@@ -237,6 +237,7 @@ honour the first; each spec's §7 says how):
 | **FND-01** | Room migration harness and restore hardening | — | none (infrastructure) | ✅ 2026-12-31 |
 | **ADH-01** | Event edits must not rewrite `createdAt` (targeted update) | — | none | ✅ 2026-12-31 |
 | **ADH-02** | A failed or interrupted restore must not damage the live database | FND-01 | none | ✅ 2026-12-31 |
+| **ADH-03** | A full Timeline widget must still update **(next)** | — | none | ⬜ |
 | **CF-01** | Expression parser | — | none | ✅ 2027-01-02 |
 | **CF-02** | Evaluator and dependency resolution (pointwise) | CF-01 | none | ✅ 2027-01-02 |
 | **CF-03** | Computed-field persistence and model | FND-01 | `event_fields.computedSpecJson` (v3) | ✅ 2027-01-02 |
@@ -263,8 +264,8 @@ honour the first; each spec's §7 says how):
 | **CAL-05** | Per-event calendar settings | CAL-04 | none | ⬜ |
 | **CAL-06** | Re-push all | CAL-04 | none | ⬜ |
 
-25 active specifications (28 written, 3 withdrawn — ids are never reused). New small tasks are appended to [ADH-adhoc.md](ADH-adhoc.md) as `ADH-02`,
-`ADH-03`, … and to this table; they never renumber the feature groups.
+26 active specifications (29 written, 3 withdrawn — ids are never reused). New small tasks are appended to [ADH-adhoc.md](ADH-adhoc.md) as `ADH-04`,
+`ADH-05`, … and to this table; they never renumber the feature groups.
 
 ---
 
@@ -279,6 +280,7 @@ honour the first; each spec's §7 says how):
 | 5 | ARC-01 → ARC-03 | Small now that archiving is event-only. |
 | 6 | CF-01 → CF-02 | Pure Kotlin, invisible to the app; can also be interleaved earlier. |
 | 7 | CF-03 → CF-04 | After CF-04 a hand-seeded formula shows up in lists, charts, filters, widgets and CSV with no UI work — the checkpoint that proves the architecture. |
+| 7a | ADH-03 | **Next** (owner, 2027-01-02). Fixes a bug in the released widget, and comes before CF-06 lets users add computed fields, which make it more likely. |
 | 8 | CF-05 → CF-06 | The feature becomes usable end to end. |
 | 9 | CF-07 | Polished display and the live preview in the entry form. |
 | 10 | CAL-01 → CAL-02 → CAL-03 → CAL-04 → CAL-05 → CAL-06 | Confirmed for this release (owner, 2026-11-16). Depends only on FND-01, so it can move anywhere after step 1. Placed after CF-07 so calendar descriptions are built once, with computed values and the shared formatter; if calendar sync is wanted sooner, do it right after step 2 and CAL-03 §4 says what to add when CF lands. CAL-02 starts with a check on your phone (R14). |
@@ -418,12 +420,7 @@ reset. Both backup rule files (`app/src/main/res/xml/backup_rules.xml`,
 preferences are probably not carried by Android backup or device transfer today. Read from the
 files, **not verified on a device**; if confirmed it is an `ADH` task (one line per rule file:
 `domain="file" path="datastore/user_preferences.preferences_pb"`), independent of this release.
-**Seen on the emulator during CF-04, and not caused by it:** a Timeline widget with many rows can
-fail to update. The system drops a live update that is too large (`TransactionTooLargeException`
-in the log), and the widget keeps its old content until the launcher reloads it. The build before
-CF-04 does this with 30 entries of three Number fields (591 KB) and with 50 entries of two
-(857 KB); 30 entries of two fields get through. `MAX_ENTRIES` is 50 (`widget/TimelineWidget.kt`).
-A computed field adds a line per entry, so it makes this more likely. A candidate `ADH` task.
+The Timeline widget's dropped updates, seen during CF-04, are now ADH-03.
 
 ---
 
@@ -493,6 +490,7 @@ P-29 is a new default introduced by the revision.
 | **P-25** | Calendar sync: four things proposed in the viability review and applied without a separate question — events are marked **Free**; each carries a hidden **stamp** naming LifeLog and the entry; history-dependent computed values are **left out** of descriptions; deleting a LifeLog event **deletes its calendar events**. | As stated. | CAL-02, CAL-03, CAL-04 |
 | **P-27** | How a displayed computed value rounds at an exact tie. | Half-even (`0.125` → `0.12` at two decimals), as CF-07 was written. Alternative: half-up, matching the `round()` function. | CF-07 |
 | **P-29** | A reminder linked to an archived event. | Cannot be switched on until the event is unarchived (list switch and editor both). Alternative: leave it switchable; it rings as a plain notification and its "Add entry" answers "This event is archived". | ARC-03 |
+| **P-30** | What the Timeline widget does when its entries do not all fit in one update. | Fewer rows, each with all its fields, then "Show more in app". Alternative: up to 50 rows with only the first few fields of each. | ADH-03 |
 
 ---
 

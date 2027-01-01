@@ -195,3 +195,118 @@ None.
 - [x] Changes that exist only in the live WAL survive a failed swap.
 - [x] An interrupted swap is completed or undone on the next start.
 - [x] Unit and instrumented suites green.
+
+---
+
+## ADH-03 — A full Timeline widget must still update
+
+*Found on the emulator while verifying CF-04; requested by the owner 2027-01-02, as the next task.*
+
+### 1. Objective
+Every update of the Timeline widget must reach the home screen. Today, when the widget has many
+rows, Android drops the update and the widget keeps showing old entries.
+
+### 2. Current implementation
+As of `3ac872a`; paths in `widget/TimelineWidget.kt`, Glance 1.1.0.
+- The widget fetches up to `MAX_ENTRIES = 50` entries and puts all of them in a `LazyColumn`.
+  Each row lists every field of the entry and its whole note.
+- `sizeMode` is `SizeMode.Responsive` with three sizes. Above API 31 (Android 12L and
+  later) Glance puts the rows into the update itself, once per size, so each row travels three
+  times. On older versions the launcher fetches the rows separately
+  (`GlanceRemoteViewsService`), so this limit does not apply to them there.
+- The layout depends on the size only through `isCompact = size.width < 220.dp`. The 220 × 180 and
+  320 × 250 dp versions are therefore identical, and a third of the message is a duplicate.
+- The system passes the update on to the launcher. If it is too large, `AppWidgetServiceImpl`
+  logs a `TransactionTooLargeException` and the launcher never receives it. This happens in the
+  system process: the app sees no error and cannot catch one. The widget stays as it was until
+  the launcher loads it again.
+- The comment on `MAX_ENTRIES` says 50 stays "well under" the limit. It does not.
+
+Measured on an API 36 emulator, "All Events", short notes, launcher listening:
+
+| Build | Entries | Number fields per entry | Update |
+|---|---|---|---|
+| before CF-04 | 30 | 2 | delivered |
+| before CF-04 | 30 | 3 | dropped, 591 288 bytes |
+| before CF-04 | 50 | 2 | dropped, 856 920 bytes |
+| CF-04 | 30 | 2 and a formula | dropped, 587 208 bytes |
+| CF-04 | 10 | 2 and a formula | delivered |
+
+So the limit is below 587 208 bytes. That fits half of Android's 1 MB transaction buffer, the
+share open to one-way calls, but the exact figure was not measured. CF-04 did not cause this; a
+computed field adds a line to each row and so makes it more likely.
+
+### 3. Required behaviour
+- After an entry is added, edited or deleted, the widget shows the change, however many entries,
+  fields and long notes there are.
+- The widget shows the newest entries that fit, up to `MAX_ENTRIES`. No entry is skipped in
+  between, and the newest one is always shown.
+- "Show more in app" appears whenever the widget leaves out entries it fetched, as well as when
+  the fetch reached `MAX_ENTRIES`.
+- A very long note or text value is shortened with "…" in the widget. The app is unaffected.
+- A widget whose entries all fit looks as it does today, at every size.
+- Edge cases: no entries; one entry that is over the budget by itself; an event with very many
+  fields; non-Latin text and emoji; all three scopes (all events, one event, one tag).
+
+### 4. Technical design
+1. **Drop the duplicate size.** Remove `DpSize(320.dp, 250.dp)` from `sizeMode`. Say in the
+   comment that every size costs a full copy of the list, so a size belongs there only if the
+   layout differs at it.
+2. **Fit the rows to a budget.** Step 1 alone is not enough: two thirds of 856 920 is still about
+   571 000 bytes. Add `domain/WidgetRowBudget.kt` (pure, no Android imports): given the entries
+   and their fields, return how many of the newest fit. A row's estimated cost is a base, plus an
+   amount per field line, plus its text at two bytes per character, all times the number of
+   sizes. Derive that number from the same list `sizeMode` uses, so the two cannot drift apart.
+3. **Shorten long text** before both estimating and drawing, in one place.
+4. **Calibrate by measuring.** Take the constants from real updates: write the composed
+   `RemoteViews` to a `Parcel` and read `dataSize()`. Round up. Aim for at most 400 000 bytes,
+   which leaves room for other messages sharing the buffer.
+5. `atCapacity` becomes "some entries are not shown". Correct the comment on `MAX_ENTRIES`.
+
+Considered and not chosen: a lower fixed `MAX_ENTRIES`, because rows differ too much in size, so a
+safe number would be needlessly small for most events; and catching the error, which the app
+never receives.
+
+### 5. Data model / persistence changes
+None.
+
+### 6. UI/UX changes
+A widget with many or large rows shows fewer of them, followed by the existing "Show more in app"
+row. Long notes end in "…". Nothing else changes.
+
+### 7. Interactions with existing functionality
+- **CF-04**: computed values are ordinary field lines and count towards the budget.
+- **CF-07** shortens how computed values are printed. It needs no change here.
+- **API 31 and older** do not have the problem (§2). The budget applies there too, so that there
+  is one behaviour to test.
+- **`EventRepository`**: the queries and their limit are unchanged.
+- The Quick Add widget has no list and is not affected.
+
+### 8. Testing requirements
+- JVM `WidgetRowBudgetTest`: everything fits; the cut keeps the newest without gaps; the first
+  entry is kept even when over the budget; more fields or longer text means fewer rows; long text
+  is shortened without splitting an emoji; no entries.
+- Instrumented: compose the widget's content with 50 entries of two, three and ten fields, and
+  with long notes, and assert that the real parcel stays under the target. Mutation checks: put
+  the third size back without counting it, or ignore the budget → the test fails.
+- Emulator, with the launcher running: the dropped cases of §2 now arrive, with no
+  `TransactionTooLargeException` in the log. Then add an entry in the app and see it appear
+  without restarting the launcher.
+- Screenshots before and after, below 220 dp and above 320 dp wide, for a widget whose entries all
+  fit: no visible difference.
+- *For the emulator*: a freshly placed widget leaves the launcher in resize mode, where it shows
+  old content whatever is sent. Restart the launcher once before testing.
+
+### 9. Dependencies
+None.
+
+### 10. Open questions / product decisions
+**P-30** — what a widget does when not everything fits. Default: fewer rows, each with all its
+fields. Alternative: keep up to 50 rows, but show only the first few fields of each.
+
+### 11. Acceptance criteria
+- [ ] The dropped cases of §2 are delivered with the launcher running.
+- [ ] The measured size stays under the target for every case in §8 (test).
+- [ ] The newest entries are shown without gaps, and "Show more in app" appears whenever some are left out.
+- [ ] A widget whose entries all fit looks the same as before.
+- [ ] Unit and instrumented suites green.
