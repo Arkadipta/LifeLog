@@ -117,11 +117,7 @@ object FunctionRegistry {
         compute: (DoubleArray) -> Double
     ) = FunctionDef(
         name, minArgs, maxArgs, FunctionKind.POINTWISE, category, signature, summary, example, nullAware
-    ) { args ->
-        val result = compute(args)
-        // Domain errors and overflow are missing values. Adding 0.0 turns -0.0 into 0.0.
-        if (result.isFinite()) result + 0.0 else Double.NaN
-    }
+    ) { args -> finiteOrMissing(compute(args)) }
 
     private fun round(x: Double, digits: Int): Double {
         if (!x.isFinite()) return Double.NaN

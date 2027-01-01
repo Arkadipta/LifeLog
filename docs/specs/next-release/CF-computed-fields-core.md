@@ -330,6 +330,24 @@ object ComputedGraph {
   produce `-0.0` (`0 * -1`), which would be displayed as "-0"; add `0.0` to the result, as the
   functions do. `POW` and `pow()` should share one implementation.
 
+**As built (2027-01-02)** — what the design above left open:
+- `finiteOrMissing` (`ExprEvaluator.kt`) is the one place that turns a non-finite number into
+  `NaN` and `-0.0` into `0.0`. Stored columns, literals, operators and functions all use it.
+- Operators check for a missing operand themselves: `NaN ^ 0` is `1` in floating point, so
+  the arithmetic alone would give `{missing} ^ 0` a value.
+- `findCycle` returns each id once; the last one uses the first. A message that closes the loop
+  ("BMI → Adjusted BMI → BMI") has to repeat the first name. The list starts at `from` when
+  `from` is on a cycle itself.
+- *For CF-05*: `findCycle` is non-null exactly when `from` is unresolvable, so it also answers
+  for a field that merely *uses* a field on a cycle. The list then does not contain `from`, and
+  "This formula refers back to itself" would be the wrong thing to say.
+- *For CF-04*: `evaluateAll` has no entry for an unresolvable field. It cannot know about a
+  computed field whose formula does not parse, so such a field is missing to its siblings only
+  because its id is not in `inputFieldIds`. Keep every computed id out of that set.
+- Evaluating a bare reference returns the sibling's own array. Columns are never modified.
+- `EntryTable.ofRow` has id and timestamp `0`. `EntryTable.of` reads `fieldValues` of every
+  entry, which decodes lazy rows.
+
 ### 5. Data model / persistence changes
 None.
 
@@ -364,9 +382,9 @@ CF-01.
 None beyond P-04 (`coalesce`).
 
 ### 11. Acceptance criteria
-- [ ] Both test classes pass; the mutation checks fail as described.
-- [ ] No evaluation path can throw or return a non-finite number as a value.
-- [ ] Still no Android imports in `domain/compute/`.
+- [x] Both test classes pass; the mutation checks fail as described.
+- [x] No evaluation path can throw or return a non-finite number as a value.
+- [x] Still no Android imports in `domain/compute/`.
 
 ---
 
