@@ -860,7 +860,8 @@ private fun AddFieldSheet(
                                 isRequired = isRequired,
                                 options = if (fieldType == FieldType.CHOICE || fieldType == FieldType.MULTI_SELECT) {
                                     options.lines().map { it.trim() }.filter { it.isNotBlank() }
-                                } else emptyList()
+                                } else emptyList(),
+                                computedSpecJson = existingField?.computedSpecJson
                             )
                         )
                     },

@@ -12,6 +12,7 @@ import com.lifelog.app.domain.model.FieldType
 import com.lifelog.app.domain.model.FieldValue
 import com.lifelog.app.domain.model.RecurrenceRule
 import com.lifelog.app.domain.model.StoredChartConfig
+import com.lifelog.app.domain.model.isComputed
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -85,6 +86,28 @@ class MappersDecodeTest {
         val field = fieldEntity(optionsJson = "not json").toDomain()
         assertEquals(emptyList<String>(), field.options)
         assertEquals(FieldType.CHOICE, field.type)
+    }
+
+    @Test
+    fun `a field's formula passes through as text, readable or not`() {
+        val specs = listOf(null, """{"version":1,"source":"{4}"}""", """{ "version": 99 }""", "not json", "")
+        for (spec in specs) {
+            val stored = fieldEntity(type = "NUMERIC").copy(computedSpecJson = spec)
+            assertEquals(spec, stored.toDomain().computedSpecJson)
+            assertEquals(stored, stored.toDomain().toEntity())
+        }
+    }
+
+    @Test
+    fun `only a number field with a formula is computed`() {
+        fun isComputed(type: String, spec: String?) =
+            fieldEntity(type = type).copy(computedSpecJson = spec).toDomain().isComputed
+        val spec = """{"version":1,"source":"{4}"}"""
+        assertTrue(isComputed("NUMERIC", spec))
+        assertTrue("unreadable, but still not an entered field", isComputed("NUMERIC", "not json"))
+        assertFalse(isComputed("NUMERIC", null))
+        assertFalse(isComputed("TEXT", spec))
+        assertFalse(isComputed("CHOICE", spec))
     }
 
     // ── EventEntryEntity ─────────────────────────────────────────────────────

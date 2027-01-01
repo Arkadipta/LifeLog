@@ -30,8 +30,15 @@ private val MIGRATION_1_2 = object : Migration(1, 2) {
     }
 }
 
+/** Computed fields: `event_fields.computedSpecJson`, null for every existing field. */
+private val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE event_fields ADD COLUMN computedSpecJson TEXT")
+    }
+}
+
 /** Every schema step since the 1.0 baseline, in order. See the rules above. */
-val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2)
+val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
 
 /**
  * Room's identity hash for every schema version this app has shipped, by version.
@@ -42,5 +49,6 @@ val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2)
  */
 val KNOWN_SCHEMA_HASHES: Map<Int, String> = mapOf(
     1 to "2a727314c2739a8a814b461b6f56aebb",
-    2 to "598dcec27d0ae7777df983254bcb37a7"
+    2 to "598dcec27d0ae7777df983254bcb37a7",
+    3 to "37f59dcd66d6ee52098ffdd14ce160f1"
 )

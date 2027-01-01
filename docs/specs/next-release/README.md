@@ -239,7 +239,7 @@ honour the first; each spec's §7 says how):
 | **ADH-02** | A failed or interrupted restore must not damage the live database | FND-01 | none | ✅ 2026-12-31 |
 | **CF-01** | Expression parser | — | none | ✅ 2027-01-02 |
 | **CF-02** | Evaluator and dependency resolution (pointwise) | CF-01 | none | ✅ 2027-01-02 |
-| **CF-03** | Computed-field persistence and model | FND-01 | `event_fields.computedSpecJson` | ⬜ |
+| **CF-03** | Computed-field persistence and model | FND-01 | `event_fields.computedSpecJson` (v3) | ✅ 2027-01-02 |
 | **CF-04** | Read-path integration | CF-02, CF-03 | none | ⬜ |
 | **CF-05** | Validation and save-path support | CF-02, CF-03 | none | ⬜ |
 | **CF-06** | Formula editor UI | CF-04, CF-05 | none | ⬜ |
@@ -360,8 +360,9 @@ DAOs and migrations on device; verify view-model wiring on the emulator. Do not 
 dependencies beyond `room-testing` (FND-01) without an owner call.
 
 **R11 — Release (R8-minified) builds.** New `@Serializable` types rely on the library's own
-consumer rules (audit L8). CF-03 includes one release-build round trip to prove the spec
-codec survives minification.
+consumer rules (audit L8). CF-03 proved on a release build that the stored formula text
+survives an event edit. It could not prove the codec: nothing called it yet, so R8 removed it.
+CF-04, its first caller, has that check.
 
 **R12 — Widgets read through `LIMIT` queries.** Any filtering (archive) must be in SQL, before
 the limit. A `LIMIT` window is not an event's history, so widgets never show history-dependent

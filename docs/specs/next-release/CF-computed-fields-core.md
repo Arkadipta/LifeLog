@@ -456,6 +456,20 @@ the domain model, the mappers and the JSON export, with a versioned codec. No ev
 - Export: `EventFieldRow.computedSpecJson: String? = null`; map it at `ExportEngine.kt:341`;
   bump `EXPORT_SCHEMA_VERSION`.
 
+**As built (2027-01-02)** — what the design above left open:
+- *Correction: there is a third write path.* The editor's field sheet (`AddFieldSheet`,
+  `ui/events/CreateEventScreen.kt`) builds a new `EventField` from its own inputs, so renaming
+  a field there dropped everything the sheet does not show. It now carries `computedSpecJson`
+  over, whatever type is chosen, so until CF-06 the editor can also leave a formula on a field
+  that is no longer a Number.
+- The codec has its own strict `Json`, not `appJson`: `domain/compute/` must not import the data
+  layer, and lenient parsing would accept text that is not JSON.
+- `decimals = null` is not written. Its meaning, automatic, is therefore permanent (README R4).
+  A `decimals` that is not a whole number, or does not fit an `Int`, makes the spec unreadable.
+- The schema is version 3; `EXPORT_SCHEMA_VERSION` is 3.
+- The release build was checked for the stored text only. R8 removed `ComputedSpecCodec`, which
+  nothing calls yet; CF-04 §8 has the rest of that check.
+
 ### 5. Data model / persistence changes
 | Change | Detail |
 |---|---|
@@ -499,11 +513,11 @@ FND-01.
 None.
 
 ### 11. Acceptance criteria
-- [ ] New schema JSON committed; `SCHEMA_VERSION` equals the `@Database` version; `MigrationTest` green.
-- [ ] A spec string is preserved through `saveEventType` and `addFieldOption`, including an unreadable one.
-- [ ] `ComputedSpecCodec.decode` never throws; encode always writes `version`.
-- [ ] JSON export contains the property; `EXPORT_SCHEMA_VERSION` bumped.
-- [ ] No visible behaviour change in the app.
+- [x] New schema JSON committed; `SCHEMA_VERSION` equals the `@Database` version; `MigrationTest` green.
+- [x] A spec string is preserved through `saveEventType` and `addFieldOption`, including an unreadable one.
+- [x] `ComputedSpecCodec.decode` never throws; encode always writes `version`.
+- [x] JSON export contains the property; `EXPORT_SCHEMA_VERSION` bumped.
+- [x] No visible behaviour change in the app.
 
 ---
 
@@ -659,6 +673,8 @@ form still shows an (ineffective) input for a computed field.
   line chart on the computed field, a `>` filter and a sort on it, CSV export, Timeline cards,
   Timeline widget. Then edit an entry and confirm with `run-as` that its `fieldValuesJson` has
   no key for the computed field.
+- Release build, once (left over from CF-03, where R8 removed the uncalled codec): in the
+  minified variant the seeded formula shows its values, and `mapping.txt` lists `ComputedSpec`.
 - Performance: on the 5 000-entry dataset with **no** computed fields, Timeline open and Event
   Detail open show no change in skipped frames against the baseline build (three runs each).
 
@@ -923,6 +939,8 @@ and is unaffected.
 - The text field holds a `TextFieldValue` (the cursor is needed); the strip is a `LazyRow` of
   chips, each calling `FormulaSuggestions.apply` and writing the result back with the new
   selection.
+- `AddFieldSheet` passes an existing field's `computedSpecJson` through unchanged (CF-03). Keep
+  that for an unreadable spec; the computed sheet replaces it only when the formula is edited.
 - `CreateEventViewModel`:
   - `private var nextTempId = -1L`; `addField` replaces an incoming `id == 0L` with
     `nextTempId--`.

@@ -21,7 +21,7 @@ import com.lifelog.app.data.db.entity.ReminderEntity
         ReminderEntity::class,
         ChartConfigEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class LifeLogDatabase : RoomDatabase() {
@@ -35,6 +35,6 @@ abstract class LifeLogDatabase : RoomDatabase() {
         const val DATABASE_NAME = "lifelog.db"
 
         /** Current Room schema version. MUST equal the `version` in @Database above. */
-        const val SCHEMA_VERSION = 2
+        const val SCHEMA_VERSION = 3
     }
 }

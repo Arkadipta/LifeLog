@@ -62,6 +62,33 @@ class MigrationTest {
     }
 
     @Test
+    fun migration2To3_addsComputedSpecAsNull_andChangesNothingElse() {
+        val before = helper.createDatabase(DB, 2).use { db ->
+            seedV1(db)
+            db.execSQL("UPDATE event_types SET archivedAt = 4000 WHERE id = 1")
+            db.dumpSeededTables()
+        }
+
+        helper.runMigrationsAndValidate(DB, 3, true, *ALL_MIGRATIONS).use { db ->
+            val expected = before + (
+                "event_fields" to before.getValue("event_fields").map { it + ("computedSpecJson" to null) }
+            )
+            assertEquals(expected, db.dumpSeededTables())
+
+            val spec = """{"version":1,"source":"{1} * 2"}"""
+            db.execSQL(
+                "INSERT INTO event_fields (id, eventTypeId, name, type, optionsJson, unit, isRequired, sortOrder, computedSpecJson) " +
+                    "VALUES (3, 1, 'Double', 'NUMERIC', '[]', 'km', 0, 2, ?)",
+                arrayOf(spec)
+            )
+            assertEquals(
+                listOf(null, null, spec),
+                db.dumpSeededTables().getValue("event_fields").map { it["computedSpecJson"] }
+            )
+        }
+    }
+
+    @Test
     fun registryIsContiguous() {
         assertEquals(
             (1 until LifeLogDatabase.SCHEMA_VERSION).map { it to it + 1 },

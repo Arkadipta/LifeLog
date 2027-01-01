@@ -30,6 +30,9 @@ val appJson = Json { ignoreUnknownKeys = true; isLenient = true }
  * one bad row must degrade only itself, visibly where possible, instead of
  * crash-looping every screen that reads the table. Write-side mappers stay
  * strict: they only serialize values the domain layer just produced.
+ *
+ * A field's formula (`computedSpecJson`) is opaque here: it passes through as
+ * text both ways, so one that cannot be read survives an edit of its event.
  */
 
 fun EventTypeEntity.toDomain(
@@ -76,7 +79,8 @@ fun EventFieldEntity.toDomain() = EventField(
         .getOrDefault(emptyList()),
     unit = unit,
     isRequired = isRequired,
-    sortOrder = sortOrder
+    sortOrder = sortOrder,
+    computedSpecJson = computedSpecJson
 )
 
 fun EventField.toEntity() = EventFieldEntity(
@@ -87,7 +91,8 @@ fun EventField.toEntity() = EventFieldEntity(
     optionsJson = appJson.encodeToString<List<String>>(options),
     unit = unit,
     isRequired = isRequired,
-    sortOrder = sortOrder
+    sortOrder = sortOrder,
+    computedSpecJson = computedSpecJson
 )
 
 /**

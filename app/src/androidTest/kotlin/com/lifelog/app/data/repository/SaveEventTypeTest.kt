@@ -125,7 +125,63 @@ class SaveEventTypeTest {
         assertEquals(listOf("Notes"), db.eventFieldDao().getByEventType(id).map { it.name })
     }
 
+    /**
+     * CF-03: field rows are replaced on every save, so a formula survives only if it is
+     * carried along. As text: these two would not come back the same from a decoder.
+     */
+    @Test
+    fun saveEventType_edit_keepsFormulasExactlyAsStored() = runBlocking {
+        val typeId = db.eventTypeDao().insert(EventTypeEntity(name = "Returns", colorArgb = 1))
+        db.eventFieldDao().insertAll(
+            listOf(
+                EventFieldEntity(eventTypeId = typeId, name = "Entered", type = "NUMERIC", sortOrder = 0),
+                EventFieldEntity(
+                    eventTypeId = typeId, name = "Readable", type = "NUMERIC", sortOrder = 1,
+                    computedSpecJson = READABLE_SPEC
+                ),
+                EventFieldEntity(
+                    eventTypeId = typeId, name = "From a newer app", type = "NUMERIC", sortOrder = 2,
+                    computedSpecJson = UNREADABLE_SPEC
+                )
+            )
+        )
+        val before = db.eventFieldDao().getByEventType(typeId)
+
+        repo.saveEventType(repo.getEventType(typeId)!!.copy(name = "Portfolio"))
+
+        assertEquals("Portfolio", db.eventTypeDao().getById(typeId)!!.name)
+        assertEquals(before, db.eventFieldDao().getByEventType(typeId))
+    }
+
+    @Test
+    fun addFieldOption_keepsFormulasExactlyAsStored() = runBlocking {
+        val typeId = db.eventTypeDao().insert(EventTypeEntity(name = "Returns", colorArgb = 1))
+        val computedId = db.eventFieldDao().insert(
+            EventFieldEntity(
+                eventTypeId = typeId, name = "Computed", type = "NUMERIC", sortOrder = 0,
+                computedSpecJson = UNREADABLE_SPEC
+            )
+        )
+        // A formula on a Choice field means nothing, but is not this write's to remove.
+        val choiceId = db.eventFieldDao().insert(
+            EventFieldEntity(
+                eventTypeId = typeId, name = "Broker", type = "CHOICE", sortOrder = 1,
+                computedSpecJson = READABLE_SPEC
+            )
+        )
+
+        repo.addFieldOption(choiceId, "First")
+
+        val choice = db.eventFieldDao().getById(choiceId)!!
+        assertEquals("""["First"]""", choice.optionsJson)
+        assertEquals(READABLE_SPEC, choice.computedSpecJson)
+        assertEquals(UNREADABLE_SPEC, db.eventFieldDao().getById(computedId)!!.computedSpecJson)
+    }
+
     private companion object {
+        const val READABLE_SPEC = """{ "source": "{1} * 2", "extra": [1], "decimals": 99, "version": 1 }"""
+        const val UNREADABLE_SPEC = """{"version":99,"source":"future()"}"""
+
         /** 2020-09-13: far enough back that no clock on a test device reaches it. */
         const val OLD_TIMESTAMP = 1_600_000_000_000L
     }
