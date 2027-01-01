@@ -3,6 +3,7 @@ package com.lifelog.app.widget
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.text.format.DateFormat
 import android.util.Log
@@ -60,10 +61,12 @@ import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.lifelog.app.MainActivity
 import com.lifelog.app.data.repository.EventRepository
+import com.lifelog.app.domain.WidgetRow
+import com.lifelog.app.domain.WidgetRowBudget
+import com.lifelog.app.domain.WidgetRows
 import com.lifelog.app.domain.model.EventEntry
 import com.lifelog.app.domain.model.EventField
 import com.lifelog.app.domain.model.EventType
-import com.lifelog.app.domain.model.FieldValue
 import com.lifelog.app.ui.theme.DarkColorScheme
 import com.lifelog.app.ui.theme.LightColorScheme
 import com.lifelog.app.ui.theme.bestContentColor
@@ -88,12 +91,6 @@ interface TimelineWidgetEntryPoint {
     fun eventRepository(): EventRepository
 }
 
-/** Entries plus the field definitions needed to label every value they carry. */
-private data class TimelineData(
-    val entries: List<EventEntry> = emptyList(),
-    val fieldsByType: Map<Long, List<EventField>> = emptyMap()
-)
-
 class TimelineWidget : GlanceAppWidget() {
 
     override val stateDefinition: GlanceStateDefinition<*> = PreferencesGlanceStateDefinition
@@ -101,13 +98,7 @@ class TimelineWidget : GlanceAppWidget() {
     // Declare responsive breakpoints; Glance renders each and picks the best fit
     // at runtime. The layout is the same across sizes (it just tightens spacing
     // and type when narrow); the LazyColumn scrolls when entries overflow.
-    override val sizeMode: SizeMode = SizeMode.Responsive(
-        setOf(
-            DpSize(120.dp, 100.dp),
-            DpSize(220.dp, 180.dp),
-            DpSize(320.dp, 250.dp),
-        )
-    )
+    override val sizeMode: SizeMode = SizeMode.Responsive(SIZES)
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val startMs = System.currentTimeMillis()
@@ -140,7 +131,7 @@ class TimelineWidget : GlanceAppWidget() {
 
             // Held in remembered state so it survives recompositions; LaunchedEffect
             // re-fetches whenever the filter config or refresh stamp changes.
-            var data by remember { mutableStateOf(TimelineData()) }
+            var data by remember { mutableStateOf(WidgetRows()) }
 
             LaunchedEffect(currentFilterMode, currentEventId, currentTag, refreshTs) {
                 logD(TAG) {
@@ -158,21 +149,21 @@ class TimelineWidget : GlanceAppWidget() {
                             // One extra query resolves field names/units for the
                             // event types present, so every value can be labeled.
                             val fields = repo.getFieldsByEventType(entries.map { it.eventTypeId })
-                            TimelineData(entries, fields)
+                            fitRows(entries, fields, currentFilterMode)
                         }
                     } catch (e: Exception) {
                         Log.e(TAG, "LaunchedEffect: data fetch failed filterMode=$currentFilterMode", e)
-                        TimelineData()
+                        WidgetRows()
                     }
                 } else {
-                    TimelineData()
+                    WidgetRows()
                 }
-                logD(TAG) { "LaunchedEffect: fetched ${data.entries.size} entries ts=${System.currentTimeMillis()}" }
+                logD(TAG) { "LaunchedEffect: fetched ${data.rows.size} rows ts=${System.currentTimeMillis()}" }
             }
 
             logD(TAG) {
                 "provideContent composing: glanceId=$id currentFilterMode=$currentFilterMode " +
-                "entries=${data.entries.size} ts=${System.currentTimeMillis()}"
+                "rows=${data.rows.size} ts=${System.currentTimeMillis()}"
             }
 
             GlanceTheme(colors = ColorProviders(light = LightColorScheme, dark = DarkColorScheme)) {
@@ -186,10 +177,7 @@ class TimelineWidget : GlanceAppWidget() {
                         tag = currentTag,
                         eventId = currentEventId,
                         eventColor = currentEventColor,
-                        eventIcon = currentEventIcon,
-                        // At capacity the fetch may have hit older entries it didn't
-                        // return; disclose that with a trailing "show more" row.
-                        atCapacity = data.entries.size >= MAX_ENTRIES
+                        eventIcon = currentEventIcon
                     )
                 }
             }
@@ -210,12 +198,41 @@ class TimelineWidget : GlanceAppWidget() {
         const val FILTER_EVENT = "EVENT"
         const val FILTER_TAG   = "TAG"
 
-        // Upper bound on rows fed to the scrolling LazyColumn. Sized to comfortably
-        // fill a tall / resized widget while staying well under the RemoteViews
-        // collection limits (the list is serialized across a Binder transaction to
-        // the launcher). When a fetch fills to this many rows, the content appends a
-        // "show more" row so the ceiling is disclosed rather than a silent truncation.
+        // The sizes the layout is rendered at. Each one costs a full copy of the list
+        // in every update, so a size belongs here only if the layout differs at it.
+        private val SIZES = setOf(
+            DpSize(120.dp, 100.dp),
+            DpSize(220.dp, 180.dp),
+        )
+
+        // Upper bound on the entries fetched; enough to comfortably fill a tall /
+        // resized widget. It says nothing about the size of an update: how many of
+        // them are drawn is up to WidgetRowBudget. Whenever older entries are left
+        // out, by either limit, a trailing "show more" row says so.
         const val MAX_ENTRIES = 50
+
+        // Before Android 13 Glance builds rows from more parts, and the same row takes
+        // up to 1.7 times as much. (Android 12 and older send no rows in the update.)
+        private val MAX_UPDATE_BYTES =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) WidgetRowBudget.MAX_UPDATE_BYTES
+            else WidgetRowBudget.MAX_UPDATE_BYTES / 2
+
+        /** The rows one update can carry, of the newest [entries] fetched for [filterMode]. */
+        internal fun fitRows(
+            entries: List<EventEntry>,
+            fieldsByType: Map<Long, List<EventField>>,
+            filterMode: String
+        ): WidgetRows {
+            val fitted = WidgetRowBudget.fit(
+                entries,
+                fieldsByType,
+                copies = SIZES.size,
+                namesEvent = filterMode != FILTER_EVENT,
+                maxBytes = MAX_UPDATE_BYTES
+            )
+            // A full fetch may have hit older entries it didn't return.
+            return fitted.copy(hasMore = fitted.hasMore || entries.size >= MAX_ENTRIES)
+        }
     }
 }
 
@@ -224,11 +241,8 @@ class TimelineWidget : GlanceAppWidget() {
 // WidgetIconTile) live in WidgetTheme.kt so the Timeline and Quick Add widgets
 // render from one design system. Only Timeline-specific helpers remain here.
 
-/** Field value with its unit appended for numeric fields ("120 mmHg"). */
-private fun widgetFieldValue(field: EventField, value: FieldValue): String {
-    val display = value.displayString()
-    return if (value is FieldValue.Numeric && field.unit.isNotBlank()) "$display ${field.unit}" else display
-}
+/** Glance draws at most this many children of one Row or Column and drops the rest. */
+private const val MAX_CHILDREN = 10
 
 @Composable
 private fun UnconfiguredPlaceholder() {
@@ -257,15 +271,14 @@ private fun UnconfiguredPlaceholder() {
 }
 
 @Composable
-private fun TimelineWidgetContent(
-    data: TimelineData,
+internal fun TimelineWidgetContent(
+    data: WidgetRows,
     filterMode: String,
     eventName: String,
     tag: String,
     eventId: Long,
     eventColor: Int,
-    eventIcon: String,
-    atCapacity: Boolean
+    eventIcon: String
 ) {
     val context = LocalContext.current
     val size = LocalSize.current
@@ -276,7 +289,7 @@ private fun TimelineWidgetContent(
     // color/icon, so prefer those (they stay correct if the event is recolored, and
     // cover widgets placed before color/icon were persisted); the stored config is
     // the fallback for an event with no entries yet.
-    val headerEntry = data.entries.firstOrNull()
+    val headerEntry = data.rows.firstOrNull()?.entry
     val effectiveColor = headerEntry?.eventTypeColor ?: eventColor
     val effectiveIcon  = headerEntry?.eventTypeIcon ?: eventIcon
     val accent = if (filterMode == TimelineWidget.FILTER_EVENT) Color(effectiveColor) else null
@@ -299,7 +312,7 @@ private fun TimelineWidgetContent(
         )
         Spacer(GlanceModifier.height(if (isCompact) 6.dp else 8.dp))
 
-        if (data.entries.isEmpty()) {
+        if (data.rows.isEmpty()) {
             Text(
                 "No entries yet. Tap to add.",
                 style = TextStyle(
@@ -309,16 +322,15 @@ private fun TimelineWidgetContent(
             )
         } else {
             LazyColumn(modifier = GlanceModifier.fillMaxSize()) {
-                items(data.entries, itemId = { it.id }) { entry ->
+                items(data.rows, itemId = { it.entry.id }) { row ->
                     EntryCard(
-                        entry = entry,
-                        fields = data.fieldsByType[entry.eventTypeId].orEmpty(),
+                        row = row,
                         filterMode = filterMode,
                         is24Hour = is24Hour,
                         isCompact = isCompact
                     )
                 }
-                if (atCapacity) {
+                if (data.hasMore) {
                     item {
                         ShowMoreRow(context = context, isCompact = isCompact)
                     }
@@ -423,12 +435,12 @@ private fun QuickAddButton(context: Context, eventId: Long, eventName: String, a
  */
 @Composable
 private fun EntryCard(
-    entry: EventEntry,
-    fields: List<EventField>,
+    row: WidgetRow,
     filterMode: String,
     is24Hour: Boolean,
     isCompact: Boolean
 ) {
+    val entry = row.entry
     val isEvent = filterMode == TimelineWidget.FILTER_EVENT
     val showEventName = !isEvent
     val showTag = filterMode == TimelineWidget.FILTER_ALL
@@ -436,7 +448,6 @@ private fun EntryCard(
 
     val cardBg = entryCardTint(accent)
 
-    val orderedFields = fields.filter { entry.fieldValues.containsKey(it.id) }
     val fieldFontSize = if (isCompact) 11.sp else 12.sp
 
     Column(modifier = GlanceModifier.fillMaxWidth().padding(bottom = 6.dp)) {
@@ -513,13 +524,15 @@ private fun EntryCard(
                 )
             }
 
-            if (orderedFields.isNotEmpty() || entry.note.isNotBlank()) {
+            if (row.lines.isNotEmpty() || entry.note.isNotBlank()) {
                 Spacer(GlanceModifier.height(if (isCompact) 5.dp else 6.dp))
             }
 
-            orderedFields.forEach { field ->
-                entry.fieldValues[field.id]?.let { value ->
-                    FieldLine(field.name, widgetFieldValue(field, value), fieldFontSize)
+            // Nested, because the lines and the rest of the card together can be more
+            // children than one Column draws.
+            row.lines.chunked(MAX_CHILDREN).forEach { lines ->
+                Column(modifier = GlanceModifier.fillMaxWidth()) {
+                    lines.forEach { FieldLine(it.name, it.value, fieldFontSize) }
                 }
             }
 
@@ -563,9 +576,8 @@ private fun FieldLine(name: String, value: String, fontSize: TextUnit) {
 }
 
 /**
- * Trailing row shown when the timeline fetch fills to [TimelineWidget.MAX_ENTRIES],
- * disclosing that older entries exist beyond the widget's cap. Tapping it opens the
- * full history in the app rather than growing the widget's RemoteViews collection.
+ * Trailing row shown when the widget leaves something out ([WidgetRows.hasMore]).
+ * Tapping it opens the full history in the app.
  */
 @Composable
 private fun ShowMoreRow(context: Context, isCompact: Boolean) {

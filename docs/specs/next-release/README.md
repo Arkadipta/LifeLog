@@ -237,7 +237,7 @@ honour the first; each spec's §7 says how):
 | **FND-01** | Room migration harness and restore hardening | — | none (infrastructure) | ✅ 2026-12-31 |
 | **ADH-01** | Event edits must not rewrite `createdAt` (targeted update) | — | none | ✅ 2026-12-31 |
 | **ADH-02** | A failed or interrupted restore must not damage the live database | FND-01 | none | ✅ 2026-12-31 |
-| **ADH-03** | A full Timeline widget must still update **(next)** | — | none | ⬜ |
+| **ADH-03** | A full Timeline widget must still update | — | none | ✅ 2027-01-02 |
 | **CF-01** | Expression parser | — | none | ✅ 2027-01-02 |
 | **CF-02** | Evaluator and dependency resolution (pointwise) | CF-01 | none | ✅ 2027-01-02 |
 | **CF-03** | Computed-field persistence and model | FND-01 | `event_fields.computedSpecJson` (v3) | ✅ 2027-01-02 |
@@ -280,7 +280,7 @@ honour the first; each spec's §7 says how):
 | 5 | ARC-01 → ARC-03 | Small now that archiving is event-only. |
 | 6 | CF-01 → CF-02 | Pure Kotlin, invisible to the app; can also be interleaved earlier. |
 | 7 | CF-03 → CF-04 | After CF-04 a hand-seeded formula shows up in lists, charts, filters, widgets and CSV with no UI work — the checkpoint that proves the architecture. |
-| 7a | ADH-03 | **Next** (owner, 2027-01-02). Fixes a bug in the released widget, and comes before CF-06 lets users add computed fields, which make it more likely. |
+| 7a | ADH-03 | Slotted here by the owner, 2027-01-02. Fixes a bug in the released widget, and comes before CF-06 lets users add computed fields, which make it more likely. |
 | 8 | CF-05 → CF-06 | The feature becomes usable end to end. |
 | 9 | CF-07 | Polished display and the live preview in the entry form. |
 | 10 | CAL-01 → CAL-02 → CAL-03 → CAL-04 → CAL-05 → CAL-06 | Confirmed for this release (owner, 2026-11-16). Depends only on FND-01, so it can move anywhere after step 1. Placed after CF-07 so calendar descriptions are built once, with computed values and the shared formatter; if calendar sync is wanted sooner, do it right after step 2 and CAL-03 §4 says what to add when CF lands. CAL-02 starts with a check on your phone (R14). |

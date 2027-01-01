@@ -209,7 +209,9 @@ rows, Android drops the update and the widget keeps showing old entries.
 ### 2. Current implementation
 As of `3ac872a`; paths in `widget/TimelineWidget.kt`, Glance 1.1.0.
 - The widget fetches up to `MAX_ENTRIES = 50` entries and puts all of them in a `LazyColumn`.
-  Each row lists every field of the entry and its whole note.
+  Each row is meant to list every field of the entry and its whole note. *Corrected while
+  implementing:* it did not. Glance draws at most ten children of a `Column` and drops the rest,
+  so on an "All Events" widget an entry with ten fields showed six, and no note.
 - `sizeMode` is `SizeMode.Responsive` with three sizes. Above API 31 (Android 12L and
   later) Glance puts the rows into the update itself, once per size, so each row travels three
   times. On older versions the launcher fetches the rows separately
@@ -255,8 +257,8 @@ computed field adds a line to each row and so makes it more likely.
 2. **Fit the rows to a budget.** Step 1 alone is not enough: two thirds of 856 920 is still about
    571 000 bytes. Add `domain/WidgetRowBudget.kt` (pure, no Android imports): given the entries
    and their fields, return how many of the newest fit. A row's estimated cost is a base, plus an
-   amount per field line, plus its text at two bytes per character, all times the number of
-   sizes. Derive that number from the same list `sizeMode` uses, so the two cannot drift apart.
+   amount per field line, plus its text in UTF-8 bytes, all times the number of sizes.
+   Derive that number from the same list `sizeMode` uses, so the two cannot drift apart.
 3. **Shorten long text** before both estimating and drawing, in one place.
 4. **Calibrate by measuring.** Take the constants from real updates: write the composed
    `RemoteViews` to a `Parcel` and read `dataSize()`. Round up. Aim for at most 400 000 bytes,
@@ -305,8 +307,25 @@ None.
 fields. Alternative: keep up to 50 rows, but show only the first few fields of each.
 
 ### 11. Acceptance criteria
-- [ ] The dropped cases of §2 are delivered with the launcher running.
-- [ ] The measured size stays under the target for every case in §8 (test).
-- [ ] The newest entries are shown without gaps, and "Show more in app" appears whenever some are left out.
-- [ ] A widget whose entries all fit looks the same as before.
-- [ ] Unit and instrumented suites green.
+- [x] The dropped cases of §2 are delivered with the launcher running.
+- [x] The measured size stays under the target for every case in §8 (test).
+- [x] The newest entries are shown without gaps, and "Show more in app" appears whenever some are left out.
+- [x] A widget whose entries all fit looks the same as before, except that an entry with more
+  fields than Glance drew (§2) now shows them, and its note.
+- [x] Unit and instrumented suites green.
+
+### 12. As built (2027-01-02)
+- **The limit**, measured with the launcher running: 511 796 bytes arrives, 557 928 is dropped.
+  Two updates of 396 756 bytes sent with no gap both arrive, so 400 000 stays the target.
+- **One drop remains, and it is harmless.** While a new version of the app is being installed, the
+  system sends the stored content of all widgets again. With two full widgets these were dropped
+  at 356 576 and 375 852 bytes. The app then refreshes its widgets itself.
+- **Every field is drawn.** P-30's "each with all its fields" needed this: the field lines now sit
+  in nested groups of ten. One row shows at most 40 fields; beyond that, "Show more in app".
+- **Texts are cut at 500 characters**, between whole characters. Together with the 40 fields, this
+  keeps the largest possible row inside the target, so the newest entry always fits.
+- **Android 12L gets half the budget.** Before Android 13 Glance builds rows from more parts, and
+  the same row takes up to 1.7 times as much. Measured on API 31, which builds them the same way;
+  there was no 12L image to test the delivery on.
+- **Rows shown of 50**, short notes, two sizes: with two fields 30 on "All Events" and 43 on a
+  single-event widget, whose rows do not name the event; with three fields, 26 and 36.
