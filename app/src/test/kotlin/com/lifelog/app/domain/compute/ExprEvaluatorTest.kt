@@ -1,6 +1,7 @@
 package com.lifelog.app.domain.compute
 
 import com.lifelog.app.domain.model.EventEntry
+import com.lifelog.app.domain.model.FieldType
 import com.lifelog.app.domain.model.FieldValue
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -23,6 +24,9 @@ class ExprEvaluatorTest {
 
     private fun number(value: Number) = FieldValue.Numeric(value.toDouble())
 
+    /** These fields as inputs, all of them Number fields. */
+    private fun numbers(vararg ids: Long) = ids.associateWith { FieldType.NUMERIC }
+
     private fun evaluate(source: String, table: EntryTable) =
         ExprEvaluator.evaluate(expr(source), table, emptyMap())
 
@@ -30,7 +34,7 @@ class ExprEvaluatorTest {
     private fun value(source: String, vararg inputs: Number?): Double {
         val ids = inputs.indices.map { it + 1L }
         val values = ids.zip(inputs).mapNotNull { (id, input) -> input?.let { id to number(it) } }
-        return evaluate(source, EntryTable.ofRow(values.toMap(), ids.toSet())).single()
+        return evaluate(source, EntryTable.ofRow(values.toMap(), numbers(*ids.toLongArray()))).single()
     }
 
     private fun assertColumn(expected: List<Number>, actual: DoubleArray) =
@@ -50,7 +54,7 @@ class ExprEvaluatorTest {
         assertColumn(
             // ln 1.1; ln 0.5 - ln 1.25 = ln 0.4; PORT2 is missing; ln 0; ln 1 - ln 1
             listOf(0.09531017980432487, -0.916290731874155, missing, missing, 0),
-            evaluate("Log(1 + ({1} / 100)) - Log(1 + ({2} / 100))", EntryTable.of(entries, setOf(1, 2)))
+            evaluate("Log(1 + ({1} / 100)) - Log(1 + ({2} / 100))", EntryTable.of(entries, numbers(1, 2)))
         )
     }
 
@@ -86,7 +90,7 @@ class ExprEvaluatorTest {
     @Test
     fun `a constant has a value in every row`() {
         val entries = listOf(entry(1, 100), entry(2, 200))
-        assertColumn(listOf(6, 6), evaluate("2 * 3", EntryTable.of(entries, emptySet())))
+        assertColumn(listOf(6, 6), evaluate("2 * 3", EntryTable.of(entries, numbers())))
     }
 
     @Test
@@ -164,7 +168,7 @@ class ExprEvaluatorTest {
             number(Double.POSITIVE_INFINITY), number(Double.NEGATIVE_INFINITY)
         )
         val entries = stored.mapIndexed { i, value -> entry(i + 1L, i + 1L, 1L to value) }
-        val table = EntryTable.of(entries, setOf(1))
+        val table = EntryTable.of(entries, numbers(1))
         assertColumn(stored.map { missing }, evaluate("{1}", table))
         assertColumn(stored.map { missing }, evaluate("1 / {1}", table))
         assertColumn(stored.map { 0 }, evaluate("coalesce({1}, 0)", table))
@@ -175,7 +179,7 @@ class ExprEvaluatorTest {
         assertEquals(missing, value("[Weight] * 2"), 0.0)
         assertEquals(0.0, value("coalesce(Weight, 0)"), 0.0)
         val unknown = ExprEvaluator.evaluate(
-            Expr.Call("future", listOf(Expr.Num(1.0))), EntryTable.ofRow(emptyMap(), emptySet()), emptyMap()
+            Expr.Call("future", listOf(Expr.Num(1.0))), EntryTable.ofRow(emptyMap(), numbers()), emptyMap()
         )
         assertColumn(listOf(missing), unknown)
     }
@@ -188,19 +192,43 @@ class ExprEvaluatorTest {
     fun `only input fields can be read`() {
         val entries = listOf(entry(1, 100, 1L to number(5)), entry(2, 200, 1L to number(6)))
 
-        val without = EntryTable.of(entries, setOf(2))
+        val without = EntryTable.of(entries, numbers(2))
         assertColumn(listOf(missing, missing), without.column(1))
         assertColumn(listOf(missing, missing), evaluate("{1} * 2", without))
         assertColumn(listOf(0, 0), evaluate("coalesce({1}, 0)", without))
 
-        val with = EntryTable.of(entries, setOf(1, 2))
+        val with = EntryTable.of(entries, numbers(1, 2))
         assertColumn(listOf(5, 6), with.column(1))
         assertColumn(listOf(10, 12), evaluate("{1} * 2", with))
         assertColumn(listOf(missing, missing), with.column(2))
 
         val stored = mapOf<Long, FieldValue>(1L to number(5))
-        assertColumn(listOf(missing), EntryTable.ofRow(stored, emptySet()).column(1))
-        assertColumn(listOf(5), EntryTable.ofRow(stored, setOf(1)).column(1))
+        assertColumn(listOf(missing), EntryTable.ofRow(stored, numbers()).column(1))
+        assertColumn(listOf(5), EntryTable.ofRow(stored, numbers(1)).column(1))
+    }
+
+    @Test
+    fun `yes is 1, no is 0, and no answer is missing`() {
+        val entries = listOf(
+            entry(1, 100, 1L to FieldValue.Bool(true)),
+            entry(2, 200, 1L to FieldValue.Bool(false)),
+            entry(3, 300)
+        )
+        val table = EntryTable.of(entries, mapOf(1L to FieldType.BOOLEAN))
+        assertColumn(listOf(1, 0, missing), table.column(1))
+        assertColumn(listOf(7, 2, missing), evaluate("{1} * 5 + 2", table))
+        assertColumn(listOf(1, 0, 0), evaluate("coalesce({1}, 0)", table))
+    }
+
+    /** What is left from before the field was changed from one of these types to the other. */
+    @Test
+    fun `a value that does not fit the field's type is missing`() {
+        val entries = listOf(entry(1, 100, 1L to number(37)), entry(2, 200, 1L to FieldValue.Bool(true)))
+        assertColumn(listOf(missing, 1), EntryTable.of(entries, mapOf(1L to FieldType.BOOLEAN)).column(1))
+        assertColumn(listOf(37, missing), EntryTable.of(entries, mapOf(1L to FieldType.NUMERIC)).column(1))
+        for (type in listOf(FieldType.TEXT, FieldType.CHOICE, FieldType.MULTI_SELECT)) {
+            assertColumn(listOf(missing, missing), EntryTable.of(entries, mapOf(1L to type)).column(1))
+        }
     }
 
     @Test
@@ -212,7 +240,7 @@ class ExprEvaluatorTest {
             entry(1, 300, 1L to number(4))
         )
         for (given in listOf(entries, entries.reversed(), entries.shuffled(Random(1)))) {
-            val table = EntryTable.of(given, setOf(1))
+            val table = EntryTable.of(given, numbers(1))
             assertArrayEquals(longArrayOf(7, 2, 5, 1), table.entryIds)
             assertArrayEquals(longArrayOf(100, 200, 200, 300), table.timestamps)
             assertColumn(listOf(10, 20, 30, 40), evaluate("{1} * 10", table))
@@ -221,7 +249,7 @@ class ExprEvaluatorTest {
 
     @Test
     fun `a table can be empty`() {
-        val table = EntryTable.of(emptyList(), setOf(1))
+        val table = EntryTable.of(emptyList(), numbers(1))
         assertEquals(0, table.size)
         for (source in listOf("{1}", "1", "-{1} + 2", "ln({1})", "coalesce({1}, 0)", "Name")) {
             assertEquals(source, 0, evaluate(source, table).size)
@@ -232,9 +260,9 @@ class ExprEvaluatorTest {
     fun `a single row is the same from an entry and from its values`() {
         val values = mapOf<Long, FieldValue>(1L to number(4))
         val source = "sqrt({1}) + {1}"
-        val whole = EntryTable.of(listOf(EventEntry(eventTypeId = 1, fieldValues = values)), setOf(1))
+        val whole = EntryTable.of(listOf(EventEntry(eventTypeId = 1, fieldValues = values)), numbers(1))
         assertColumn(listOf(6), evaluate(source, whole))
-        assertColumn(listOf(6), evaluate(source, EntryTable.ofRow(values, setOf(1))))
+        assertColumn(listOf(6), evaluate(source, EntryTable.ofRow(values, numbers(1))))
     }
 
     // endregion
@@ -255,7 +283,7 @@ class ExprEvaluatorTest {
             val values = (1L..3L).filter { random.nextInt(4) > 0 }.map { it to number(numbers.random(random)) }
             entry(id, id, *values.toTypedArray())
         }
-        val table = EntryTable.of(entries, setOf(1, 2, 3))
+        val table = EntryTable.of(entries, numbers(1, 2, 3))
         repeat(3_000) {
             val source = randomFormula(random, depth = 4)
             for (value in evaluate(source, table)) assertTrue("$source gave $value", !value.isInfinite())

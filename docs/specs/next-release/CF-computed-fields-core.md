@@ -13,10 +13,12 @@ time windows) are in [CF-computed-fields-windows.md](CF-computed-fields-windows.
 
 **Revised 2026-11-16 (spec review, README §6).** CF-01: `round` is defined on the number as
 written, not by a floating-point shortcut that got its own test case wrong. CF-02 / CF-04: a
-formula can read only the event's *current entered Number fields* (CF-D13) — values left
+formula can read only the event's *current entered fields* of a usable type (CF-D13) — values left
 behind by a deleted or retyped field no longer leak into results. CF-06: a session-split
 note. CF-07: display rounding is listed as an open decision (P-27). **2026-11-17: CF-11 is
 withdrawn** (P-26) — history-dependent fields do not appear on the Timeline or in the widget.
+**2027-01-02: formulas can use Yes/No fields** (P-05, owner) — Yes is 1, No is 0, no answer is
+missing. Built right after CF-05; the sections of CF-02, CF-04, CF-05 and CF-06 say so in place.
 Paths are relative to `app/src/main/kotlin/com/lifelog/app/` unless they start with `app/`.
 
 ---
@@ -33,13 +35,13 @@ Paths are relative to `app/src/main/kotlin/com/lifelog/app/` unless they start w
 | CF-D4 | **Missing in → missing out.** Any missing operand makes the result missing; a math domain error or a non-finite result (`1/0`, `ln(0)`, overflow) is missing. A missing computed value is the **absence of the key**, exactly like an empty entered field. | Matches how filters, sort and charts already treat absent values (`as? FieldValue.Numeric`), and JSON cannot carry NaN. No new "null" value type. |
 | CF-D5 | **The table.** A formula is evaluated over all of the event's entries, ordered by `createdAt` ascending, ties broken by `id` ascending. UI sort order never affects a result. | Deterministic; matches the chart axis. `createdAt` is the user-editable entry time (entry form Timestamp chips; CSV import writes the source time into it). |
 | CF-D6 | **Pure and deterministic.** No `now()`, no randomness, nothing that depends on locale or time zone. | That is what makes CF-D1 correct: the same database computes the same numbers on any device, after any restore. |
-| CF-D7 | **Scope fence.** Numeric results from Number fields of the same event. No cross-event references, no text, no conditionals/comparisons. | Keeps the language from growing into a programming language. |
+| CF-D7 | **Scope fence.** Numeric results from Number and Yes/No fields of the same event (P-05: Yes is 1, No is 0). No cross-event references, no text, no conditionals/comparisons. | Keeps the language from growing into a programming language. |
 | CF-D8 | **The stored spec is versioned and salvaged, never fatal.** An unreadable spec (corrupt, or written by a newer app) leaves the field with no values, never throws, and is preserved byte-for-byte through an unrelated event edit. | Extends the read-side policy at `data/db/Mappers.kt:26`; needed because field sets are replaced wholesale on every event save (README S3). |
 | CF-D9 | **The engine is pure Kotlin** in `domain/compute/`, no Android/Room/Compose imports. | House pattern (`ChartDataProcessor`, `EntryQueryEngine`); exhaustively unit-testable; callable from the Glance widget path. |
 | CF-D10 | **Dependencies are derived, not stored.** The fields a formula uses are read off its parsed tree each time the field list is loaded. | One source of truth (the formula text). No dependency table to keep in sync. |
 | CF-D11 | **Order of operations.** stored values → computed columns over the event's full history → search / filter / sort → chart time window → chart bucketing. | Computation happens in the repository, before any consumer. A filter is a view: it never changes a computed value. A chart over "last month" of a 7-entry rolling mean uses entries from before the month for its first points. |
 | CF-D12 | **Two entry points**: `evaluateTable` (whole event in hand) and `evaluateRow` (one entry, no history). `evaluateRow` returns nothing for a field that needs history. | Maps onto the two entry shapes the app already has (decoded lists vs lazy rows / `LIMIT` queries). |
-| CF-D13 | **A formula reads only what the field list says is readable**: the stored values of the event's current *entered* `NUMERIC` fields, and the results of its computed siblings. A reference to any other id — a deleted field, a field that is no longer a Number, an id that never existed — is missing on every row. | Deleting a field removes its definition, not its values: `saveEventType` replaces the rows of `event_fields` and never rewrites an entry (`data/repository/EventRepository.kt:104–109`), so every old entry still carries the deleted field's number under its id; a field retyped away from Number likewise keeps `Numeric` values in older entries. Read by id alone, those ghosts would keep feeding a formula that the editor reports as broken. |
+| CF-D13 | **A formula reads only what the field list says is readable**: the stored values of the event's current *entered* `NUMERIC` and `BOOLEAN` fields, and the results of its computed siblings. A reference to any other id — a deleted field, a field of another type, an id that never existed — is missing on every row. A stored value is read only if it fits the type the field has **now**: after a change between Number and Yes/No, the older entries are missing. | Deleting a field removes its definition, not its values: `saveEventType` replaces the rows of `event_fields` and never rewrites an entry (`data/repository/EventRepository.kt:104–109`), so every old entry still carries the deleted field's number under its id; a field retyped away from Number likewise keeps `Numeric` values in older entries. Read by id alone, those ghosts would keep feeding a formula that the editor reports as broken. |
 
 ### Language reference
 
@@ -272,19 +274,19 @@ accepts `"NaN"` / `"Infinity"` (`domain/csv/CsvFieldInference.kt:32,57`; see the
 `compareNumeric`, `domain/EntryQueryEngine.kt:146`).
 
 ### 3. Required behaviour
-- **Table** — `EntryTable.of(entries: List<EntryRow>, inputFieldIds: Set<Long>)` orders rows by
+- **Table** — `EntryTable.of(entries: List<EntryRow>, inputs: Map<Long, FieldType>)` orders rows by
   `createdAt` then `id` (CF-D5) regardless of input order, and exposes `size`,
   `entryIds: LongArray`, `timestamps: LongArray`, `column(fieldId): DoubleArray`. It takes
   `EntryRow` (which `EventEntry` implements) — the narrowest type that carries what it
-  reads. `EntryTable.ofRow(values: Map<Long, FieldValue>, inputFieldIds: Set<Long>)` builds a
+  reads. `EntryTable.ofRow(values: Map<Long, FieldValue>, inputs: Map<Long, FieldType>)` builds a
   one-row table (for `evaluateRow`).
-- **`inputFieldIds` is the allow-list of CF-D13**: the ids whose stored values a formula may
-  read. The table has no opinion about what belongs in it — the caller passes the ids of the
-  event's current entered `NUMERIC` fields (CF-04 does). `column(id)` for an id outside the
-  set is all-missing **even when entries hold a number under that id**.
+- **`inputs` is the allow-list of CF-D13**: the ids, with their fields' types, whose stored values a formula may
+  read. The table has no opinion about what belongs in it — the caller passes the
+  event's current entered fields of a usable type (`FieldType.isFormulaInput`; CF-04 does).
+  `column(id)` for an id outside it is all-missing **even when entries hold a number under that id**.
 - **Missing** is `NaN` inside the engine. `column(fieldId)` yields `NaN` where the id is not in
-  `inputFieldIds`, where the entry has no value for that id, where the stored value is not
-  `FieldValue.Numeric` (legacy type mismatch), and where the stored number is not finite. An
+  `inputs`, where the entry has no value for that id, where the stored value does not fit the
+  field's type (`Numeric` for a Number field, `Bool` for a Yes/No field), and where the stored number is not finite. An
   id no entry holds is an all-missing column.
 - **Operators and functions** — element-wise over rows. If any operand/argument is `NaN` the
   result is `NaN` and the function is not called — except `nullAware` functions, which receive
@@ -343,7 +345,7 @@ object ComputedGraph {
   "This formula refers back to itself" would be the wrong thing to say.
 - *For CF-04*: `evaluateAll` has no entry for an unresolvable field. It cannot know about a
   computed field whose formula does not parse, so such a field is missing to its siblings only
-  because its id is not in `inputFieldIds`. Keep every computed id out of that set.
+  because its id is not in `inputs`. Keep every computed id out of that set.
 - Evaluating a bare reference returns the sibling's own array. Columns are never modified.
 - `EntryTable.ofRow` has id and timestamp `0`. `EntryTable.of` reads `fieldValues` of every
   entry, which decodes lazy rows.
@@ -365,7 +367,7 @@ JVM, `…/domain/compute/`:
   the missing value in each argument position; every domain error; non-finite normalisation;
   `coalesce`; legacy-mismatch and non-finite stored inputs treated as missing; row order
   independence; tie-break by id; empty and one-row tables; **the allow-list** — entries hold
-  `Numeric` values under an id that is not in `inputFieldIds` → that column is all-missing and
+  `Numeric` values under an id that is not in `inputs` → that column is all-missing and
   a formula over it yields nothing, while `coalesce({thatId}, 0)` yields `0`; the same id
   added to the set → the values are read.
 - `ComputedGraphTest`: chain `A → B → C` evaluates in order; self-reference; two-field cycle;
@@ -373,7 +375,7 @@ JVM, `…/domain/compute/`:
   `findCycle` returns the loop in order.
 - Mutation checks: disable the non-finite normalisation → the `1/0` test fails; evaluate in
   input order instead of sorted order → the order-independence test fails; ignore
-  `inputFieldIds` in `column` → the allow-list test fails.
+  `inputs` in `column` → the allow-list test fails.
 
 ### 9. Dependencies
 CF-01.
@@ -561,7 +563,7 @@ The seven read paths are listed in README §1.2. Specifically:
 - **Field states** (never an exception): spec unreadable; formula does not parse; formula
   contains a name instead of an id; unresolvable (cycle). In all four the field simply has no
   values. A reference to a field id that no longer exists, or to a field that is not (or is no
-  longer) a Number field, is not an error: it evaluates as missing on every row — **whatever
+  longer) a Number or Yes/No field, is not an error: it evaluates as missing on every row — **whatever
   values old entries still hold under that id** (CF-D13). The editor refuses to create such a
   reference (CF-05/CF-06); a restore or a hand-edited backup can still deliver one.
 - **Performance contract**
@@ -600,7 +602,7 @@ reject trees containing `NameRef` → `ComputedGraph.resolve`. It is cheap (a fe
 and is simply re-run per emission; no cache.
 
 `compile` also fixes the allow-list of CF-D13 —
-`inputFieldIds = fields.filter { it.type == FieldType.NUMERIC && !it.isComputed }.map { it.id }.toSet()`
+`inputs = fields.filter { it.type.isFormulaInput && !it.isComputed }.associate { it.id to it.type }`
 — and both `evaluateTable` and `evaluateRow` build their `EntryTable` with it. A field with a
 spec on a non-numeric type (CF-03: "carried but ignored") is neither computed nor an input.
 
@@ -628,7 +630,7 @@ that a row's lazy read now also evaluates its event's pointwise formulas.
   `equals`/`hashCode` instead, over the states, the formula trees and the input fields they use.
   `LazyEntryRow` compares that.
 - `needsHistory` is not there yet; it would have been a constant without a caller. CF-08 adds it.
-- `inputFieldIds` holds only the inputs a usable formula refers to.
+- `inputs` holds only the inputs a usable formula refers to.
 - `ComputedFields.merge(stored, results)` is the one merge, because `Mappers.kt` needs it as well
   as the repository.
 - Paths 1 and 2 compile the field rows first and apply `distinctUntilChanged` to the result. A
@@ -761,11 +763,11 @@ the editor's field list, ids possibly temporary:
 | `UnknownField(id)` | `{id}` not in the event (at evaluation such a reference is simply missing — CF-D13) | "This formula uses a field that no longer exists." |
 | `UnknownFieldName(name)` | from `toStored` | "There's no field called 'PORT3'." |
 | `AmbiguousFieldName(name)` | from `toStored` | "Two fields are called 'Weight'. Rename one to use it in a formula." |
-| `NotANumberField(name, type)` | referenced field is not `NUMERIC` | "'Mood' is a Single Choice field. Formulas can only use Number fields." |
+| `UnusableField(name, type)` | referenced field is neither `NUMERIC` nor `BOOLEAN` | "'Mood' is a Single Choice field. Formulas can only use Number and Yes/No fields." |
 | `Cycle(names)` | self-reference or loop | "This formula refers back to itself: BMI → Adjusted BMI → BMI." |
 | `BadDecimals` | outside `0..10` | "Decimals must be between 0 and 10." |
 
-A formula may reference entered Number fields and other computed fields, never itself.
+A formula may reference entered Number and Yes/No fields and other computed fields, never itself.
 `validate` returns every error found, most fundamental first; an empty list means the field
 may be saved.
 
@@ -815,6 +817,10 @@ may be saved.
 - *For CF-06*: `allFields` has to hold the field being validated, under an id of its own. A
   field that is still being created in the sheet therefore needs its temporary id before it is
   validated, not when it is added. With id 0 in several fields, names resolve to the wrong one.
+- **Yes/No fields (P-05)** were added in a second commit, after the owner's answer.
+  `FieldType.isFormulaInput` (`EntryTable.kt`) is the one statement of which types formulas can
+  use. `NotANumberField` became `UnusableField`. An unanswered Yes/No field is missing, not 0,
+  like an empty Number field; `coalesce([Smoked], 0)` counts it as No.
 - *For CF-06*: `saveEventType` does not validate. A temporary id of a field that is not in the
   save stays in the stored formula; blocking the save while a formula has errors prevents that.
 - Accepted: replacing temporary ids can lengthen a formula that is within a few characters of
@@ -850,7 +856,7 @@ CF-02 (for `ComputedGraph`; it brings CF-01 with it) and CF-03. Its instrumented
 assertion uses CF-04 if present; otherwise assert on the stored source only.
 
 ### 10. Open questions / product decisions
-P-05 (Yes/No fields as inputs) — default: not allowed; `NotANumberField` covers it.
+None. P-05 is decided (2027-01-02): Yes/No fields are allowed, as 1 and 0.
 
 ### 11. Acceptance criteria
 - [x] Typing the brief's formula with names produces a stored source with ids, and the reverse.
@@ -940,14 +946,16 @@ thumb without the list jumping around the caret.
 **Guards**
 - Deleting a field that a formula uses is refused with a dialog:
   "'Height' is used by the formula for 'BMI'. Edit or remove 'BMI' first."
-- Changing such a field's type away from Number is refused the same way.
+- Changing such a field to a type formulas cannot use (`FieldType.isFormulaInput`) is refused
+  the same way. Changing between Number and Yes/No is not: the formula stays valid, and the
+  existing type-change warning covers the older entries, which become missing.
 - Renaming is free; formulas follow (they store ids).
 - New fields get temporary ids so they can be referenced before the event is saved.
 
 **Edge cases**: rotation mid-edit (the view model holds state; sheet flags are
-`rememberSaveable`); very long formulas wrap; `font_scale 1.30`; an event with no other Number
-fields (the strip still offers `(` and the functions, with the hint "Add a Number field to use
-it in a formula"); the cursor in the middle of an existing formula (the strip reflects the
+`rememberSaveable`); very long formulas wrap; `font_scale 1.30`; an event with no other
+field a formula can use (the strip still offers `(` and the functions, with the hint "Add a
+Number or Yes/No field to use it in a formula"); the cursor in the middle of an existing formula (the strip reflects the
 text before the cursor); a partial word that matches nothing (the strip is empty — the text is
 left alone and validation reports it); the CSV wizard's draft mode hides the Fields section
 and is unaffected.

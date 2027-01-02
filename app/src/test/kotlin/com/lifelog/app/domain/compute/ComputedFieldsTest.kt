@@ -131,6 +131,23 @@ class ComputedFieldsTest {
     }
 
     @Test
+    fun `a formula can use Yes or No fields`() {
+        val smoked = EventField(id = 1, name = "Smoked", type = FieldType.BOOLEAN)
+        val computed = compile(smoked, number(2), formula(10, "{1} * {2}"))
+        assertEquals(
+            listOf(mapOf(10L to 5.0), mapOf(10L to 0.0), emptyMap()),
+            evaluate(
+                computed,
+                values(2L to 5) + (1L to FieldValue.Bool(true)),
+                values(2L to 5) + (1L to FieldValue.Bool(false)),
+                values(2L to 5)
+            )
+        )
+        // The same formula now reads other values of the same entries.
+        assertNotEquals(computed, compile(number(1), number(2), formula(10, "{1} * {2}")))
+    }
+
+    @Test
     fun `a computed field can use another, listed before or after it`() {
         val computed = compile(formula(11, "{10} + 1"), formula(10, "{1} * 2"), number(1))
         assertEquals(listOf(mapOf(10L to 6.0, 11L to 7.0)), evaluate(computed, values(1L to 3)))

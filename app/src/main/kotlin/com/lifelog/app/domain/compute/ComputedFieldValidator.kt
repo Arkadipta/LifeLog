@@ -22,7 +22,8 @@ sealed interface FormulaError {
     /** The event has no field with this id, usually because it was deleted. */
     data class UnknownField(val id: Long) : FormulaError
 
-    data class NotANumberField(val name: String, val type: FieldType) : FormulaError
+    /** Formulas cannot use fields of this type ([isFormulaInput]). */
+    data class UnusableField(val name: String, val type: FieldType) : FormulaError
 
     /** Each of [names] uses the next. The first and the last are the field itself. */
     data class Cycle(val names: List<String>) : FormulaError
@@ -71,10 +72,10 @@ object ComputedFieldValidator {
         val byId = allFields.associateBy { it.id }
         val others = ComputedGraph.references(expr) - fieldId
         val unknown = others.filter { it !in byId }.map { FormulaError.UnknownField(it) }
-        val notNumbers = others.mapNotNull { byId[it] }
-            .filter { it.type != FieldType.NUMERIC }
-            .map { FormulaError.NotANumberField(it.name, it.type) }
-        return unknown + notNumbers
+        val unusable = others.mapNotNull { byId[it] }
+            .filterNot { it.type.isFormulaInput }
+            .map { FormulaError.UnusableField(it.name, it.type) }
+        return unknown + unusable
     }
 
     private fun cycle(fieldId: Long, expr: Expr, allFields: List<EventField>): FormulaError.Cycle? {

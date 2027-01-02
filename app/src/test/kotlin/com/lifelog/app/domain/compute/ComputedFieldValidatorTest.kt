@@ -47,6 +47,11 @@ class ComputedFieldValidatorTest {
     }
 
     @Test
+    fun `a field may use Yes or No fields`() {
+        assertEquals(emptyList<FormulaError>(), validate("[Done] * 2 + {4}"))
+    }
+
+    @Test
     fun `no formula`() {
         assertEquals(listOf(FormulaError.EmptyFormula), validate(""))
         assertEquals(listOf(FormulaError.EmptyFormula), validate(" \n"))
@@ -100,17 +105,17 @@ class ComputedFieldValidatorTest {
     }
 
     @Test
-    fun `field that is not a number`() {
+    fun `field of a type formulas cannot use`() {
         assertEquals(
             listOf(
-                FormulaError.NotANumberField("Mood", FieldType.CHOICE),
-                FormulaError.NotANumberField("Done", FieldType.BOOLEAN)
+                FormulaError.UnusableField("Mood", FieldType.CHOICE),
+                FormulaError.UnusableField("Tags", FieldType.MULTI_SELECT)
             ),
-            validate("[Mood] + {4} + [PORT1]")
+            validate("[Mood] + {5} + [PORT1]", port1, mood, field(5, "Tags", FieldType.MULTI_SELECT))
         )
         // A formula on a field that is not a Number is ignored, so this is one too.
         assertEquals(
-            listOf(FormulaError.NotANumberField("Note", FieldType.TEXT)),
+            listOf(FormulaError.UnusableField("Note", FieldType.TEXT)),
             validate("[Note]", field(5, "Note", FieldType.TEXT, formula = "{$BMI}"))
         )
     }
@@ -162,7 +167,7 @@ class ComputedFieldValidatorTest {
             listOf(
                 FormulaError.UnknownFieldName("Nope", 8),
                 FormulaError.UnknownField(99),
-                FormulaError.NotANumberField("Mood", FieldType.CHOICE),
+                FormulaError.UnusableField("Mood", FieldType.CHOICE),
                 FormulaError.Cycle(listOf("BMI", "BMI")),
                 FormulaError.BadDecimals
             ),

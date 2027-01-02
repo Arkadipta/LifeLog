@@ -106,6 +106,18 @@ class ComputedReadPathsTest {
         }
     }
 
+    /** P-05. The older entry still has its number, from before the field was a Yes/No field. */
+    @Test
+    fun aYesNoInput_countsAsOneOrZeroOnEveryRead() = runBlocking {
+        db.eventFieldDao().update(db.eventFieldDao().getById(inputId)!!.copy(type = "BOOLEAN"))
+        db.eventEntryDao().deleteById(repo.getRecentEntries(1).single().id)
+        insertEntry(createdAt = 2, """"$inputId":{"type":"boolean","value":false}""")
+        insertEntry(createdAt = 3, """"$inputId":{"type":"boolean","value":true}""")
+        displayReads().forEach { (path, rows) ->
+            assertEquals(path, listOf(2.0, 0.0, null), computedValues(rows))
+        }
+    }
+
     @Test
     fun aBrokenFormula_givesNoValuesOnAnyRead() = runBlocking {
         val broken = listOf("not json", spec("{$inputId} +"), spec("[Input]"), spec("{$computedId}"))

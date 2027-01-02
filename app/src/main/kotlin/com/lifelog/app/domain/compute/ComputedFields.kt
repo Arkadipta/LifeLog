@@ -16,8 +16,8 @@ class ComputedFields private constructor(
     /** Every computed field of the event, whether or not its formula can be used. */
     val states: Map<Long, FieldState>,
     private val exprs: Map<Long, Expr>,
-    /** The entered Number fields that [exprs] use. */
-    private val inputFieldIds: Set<Long>
+    /** The entered fields that [exprs] use. */
+    private val inputs: Map<Long, FieldType>
 ) {
     enum class FieldState {
         OK,
@@ -39,7 +39,7 @@ class ComputedFields private constructor(
 
     /** Entry id → field id → value, for [entries] in any order. Reads the values of every entry. */
     fun evaluateTable(entries: List<EntryRow>): Map<Long, Map<Long, Double>> {
-        val table = EntryTable.of(entries, inputFieldIds)
+        val table = EntryTable.of(entries, inputs)
         val columns = ComputedGraph.evaluateAll(exprs, table)
         return buildMap(table.size) {
             table.entryIds.forEachIndexed { row, entryId -> put(entryId, valuesAt(row, columns)) }
@@ -48,7 +48,7 @@ class ComputedFields private constructor(
 
     /** Field id → value for one entry, from its stored [values] alone. */
     fun evaluateRow(values: Map<Long, FieldValue>): Map<Long, Double> =
-        valuesAt(0, ComputedGraph.evaluateAll(exprs, EntryTable.ofRow(values, inputFieldIds)))
+        valuesAt(0, ComputedGraph.evaluateAll(exprs, EntryTable.ofRow(values, inputs)))
 
     /**
      * An entry's [stored] values with its computed [results] added. Anything stored under the
@@ -64,10 +64,10 @@ class ComputedFields private constructor(
     override fun equals(other: Any?): Boolean = this === other || other is ComputedFields &&
         states == other.states &&
         exprs == other.exprs &&
-        inputFieldIds == other.inputFieldIds
+        inputs == other.inputs
 
     override fun hashCode(): Int =
-        31 * (31 * states.hashCode() + exprs.hashCode()) + inputFieldIds.hashCode()
+        31 * (31 * states.hashCode() + exprs.hashCode()) + inputs.hashCode()
 
     companion object {
         /** [fields] are all the fields of one event. Never throws. */
@@ -89,13 +89,13 @@ class ComputedFields private constructor(
             unresolvable.forEach { states[it] = FieldState.UNRESOLVABLE }
             exprs -= unresolvable
 
-            // Only current entered Number fields can be read. Entries keep the values of fields
+            // Only current entered fields can be read. Entries keep the values of fields
             // that were since deleted or retyped, and those must not reach a formula.
             val used = exprs.values.flatMapTo(mutableSetOf()) { ComputedGraph.references(it) }
-            val inputFieldIds = fields
-                .filter { it.type == FieldType.NUMERIC && !it.isComputed && it.id in used }
-                .mapTo(mutableSetOf()) { it.id }
-            return ComputedFields(states, exprs, inputFieldIds)
+            val inputs = fields
+                .filter { it.type.isFormulaInput && !it.isComputed && it.id in used }
+                .associate { it.id to it.type }
+            return ComputedFields(states, exprs, inputs)
         }
 
         /** The tree of a stored formula, or null if it cannot be evaluated. */

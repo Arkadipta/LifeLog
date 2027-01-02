@@ -433,6 +433,7 @@ The Timeline widget's dropped updates, seen during CF-04, are now ADH-03.
 | **P-01** | Formula editor style | **Plain text with `[Field]` references**, plus the type-ahead idea in the form that works on a phone keyboard: one *suggestion strip* under the formula that filters fields and functions as you type, offers fields and functions when a value is expected, and offers operator keys (`+ − × ÷ ^ ( ) ,`) when a value has just been completed. A strip rather than a floating dropdown: operators have no prefix to type ahead on, and a focusable popup anchored to a text field inside a bottom sheet with the keyboard open is fragile. | CF-06 |
 | **P-02** | Meaning of `Log(x)` | **Natural log.** `log10(x)` and `log(x, base)` stay as conveniences (`log10(x) = log(x) / log(10)` either way). | CF-01 |
 | **P-03** | Window semantics | **Skip missing values; partial windows produce a value.** | CF-08, CF-09 |
+| **P-05** | Yes/No fields in formulas | **Allowed, as 1 and 0** (2027-01-02). An unanswered one is missing, not 0. | CF-02, CF-04, CF-05 |
 | **P-07** | What an archived event can do | Browsable; **no new entries until unarchived**; hidden from the Events list; **charts are not rendered**. | ARC-03 |
 | **P-08** | Reminders of an archived event | **Turned off on archive.** | ARC-03 |
 | **P-09** | Where the archive action lives | **Event Detail's three-dot overflow menu. No long-press.** ARC-02 is withdrawn. | ARC-03 |
@@ -480,7 +481,6 @@ P-29 is a new default introduced by the revision.
 | ID | Decision | Default in the specs | Blocks |
 |---|---|---|---|
 | **P-04** | Functions beyond the stated list: `prev(x)` / `delta(x)` and `coalesce(a, b, …)`. | Include all three. | CF-01, CF-08 |
-| **P-05** | Yes/No fields in formulas as 1/0. | Not in this release; formulas use Number fields only. | CF-05 |
 | **P-06** | **Where archived events are found again.** You said archived events should not show up on the Events screen, and that you prefer actions out of the way, so the earlier "Archived (N)" row in the Events list was dropped. | **Settings → Archived events** (the same reasoning that put CSV import in Settings: a rare action). Alternative if you want it closer: an "Archived (N)" row at the foot of the Events list. | ARC-03 |
 | **P-10** | Does the ZIP-of-CSV export include archived events? (SQLite and JSON exports are full table dumps and always include them; exporting one archived event's CSV from its own screen always works.) | The ZIP skips archived events, and the export dialog says so. | ARC-01 |
 | **P-13** | All-points mode for bar charts. | Not offered; bars stay grouped. | AGG-02 |

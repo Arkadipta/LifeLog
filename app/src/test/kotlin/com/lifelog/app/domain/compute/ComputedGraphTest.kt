@@ -1,6 +1,7 @@
 package com.lifelog.app.domain.compute
 
 import com.lifelog.app.domain.model.EventEntry
+import com.lifelog.app.domain.model.FieldType
 import com.lifelog.app.domain.model.FieldValue
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -25,7 +26,7 @@ class ComputedGraphTest {
                     (1L to FieldValue.Numeric(value))
             )
         },
-        inputFieldIds = setOf(1)
+        inputs = mapOf(1L to FieldType.NUMERIC)
     )
 
     private fun assertColumns(expected: Map<Long, List<Number>>, exprs: Map<Long, Expr>) {
