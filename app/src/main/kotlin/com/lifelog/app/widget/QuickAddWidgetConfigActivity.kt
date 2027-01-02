@@ -47,7 +47,7 @@ import javax.inject.Inject
 class QuickAddWidgetConfigViewModel @Inject constructor(
     repository: EventRepository
 ) : ViewModel() {
-    val eventTypes: StateFlow<List<EventType>> = repository.observeAllEventTypes()
+    val eventTypes: StateFlow<List<EventType>> = repository.observeActiveEventTypes()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 }
 

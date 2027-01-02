@@ -1,10 +1,13 @@
 package com.lifelog.app.data.db
 
+import com.lifelog.app.data.db.entity.CalendarLinkEntity
 import com.lifelog.app.data.db.entity.ChartConfigEntity
 import com.lifelog.app.data.db.entity.EventEntryEntity
 import com.lifelog.app.data.db.entity.EventFieldEntity
 import com.lifelog.app.data.db.entity.EventTypeEntity
 import com.lifelog.app.data.db.entity.ReminderEntity
+import com.lifelog.app.domain.calendar.LinkState
+import com.lifelog.app.domain.compute.ComputedFields
 import com.lifelog.app.domain.model.ChartConfig
 import com.lifelog.app.domain.model.DeliveryType
 import com.lifelog.app.domain.model.EntryRow
@@ -30,6 +33,9 @@ val appJson = Json { ignoreUnknownKeys = true; isLenient = true }
  * one bad row must degrade only itself, visibly where possible, instead of
  * crash-looping every screen that reads the table. Write-side mappers stay
  * strict: they only serialize values the domain layer just produced.
+ *
+ * A field's formula (`computedSpecJson`) is opaque here: it passes through as
+ * text both ways, so one that cannot be read survives an edit of its event.
  */
 
 fun EventTypeEntity.toDomain(
@@ -46,6 +52,7 @@ fun EventTypeEntity.toDomain(
     fields = fields,
     createdAt = createdAt,
     updatedAt = updatedAt,
+    archivedAt = archivedAt,
     entryCount = entryCount,
     lastEntryAt = lastEntryAt
 )
@@ -58,7 +65,8 @@ fun EventType.toEntity() = EventTypeEntity(
     colorArgb = colorArgb,
     iconName = iconName,
     createdAt = createdAt,
-    updatedAt = updatedAt
+    updatedAt = updatedAt,
+    archivedAt = archivedAt
 )
 
 fun EventFieldEntity.toDomain() = EventField(
@@ -74,7 +82,8 @@ fun EventFieldEntity.toDomain() = EventField(
         .getOrDefault(emptyList()),
     unit = unit,
     isRequired = isRequired,
-    sortOrder = sortOrder
+    sortOrder = sortOrder,
+    computedSpecJson = computedSpecJson
 )
 
 fun EventField.toEntity() = EventFieldEntity(
@@ -85,7 +94,8 @@ fun EventField.toEntity() = EventFieldEntity(
     optionsJson = appJson.encodeToString<List<String>>(options),
     unit = unit,
     isRequired = isRequired,
-    sortOrder = sortOrder
+    sortOrder = sortOrder,
+    computedSpecJson = computedSpecJson
 )
 
 /**
@@ -158,9 +168,12 @@ private val NO_TYPE = EventEntryEntity(eventTypeId = 0).toDomain()
 
 /**
  * An [EntryRow] that still holds its values as the stored JSON and decodes them
- * the first time a card asks — see [EntryRow] for why lists want this. Equality
- * is by the stored column, so two rows built from the same database row compare
- * equal whether or not either has been decoded.
+ * the first time a card asks — see [EntryRow] for why lists want this. Its event's
+ * [computed] fields are evaluated in that same first read.
+ *
+ * Equality is by the stored column and the formulas, which together decide the
+ * values, so two rows built from the same database row compare equal whether or
+ * not either has been decoded.
  */
 private class LazyEntryRow(
     override val id: Long,
@@ -171,9 +184,13 @@ private class LazyEntryRow(
     override val eventTypeIcon: String,
     override val note: String,
     override val createdAt: Long,
-    private val fieldValuesJson: String
+    private val fieldValuesJson: String,
+    private val computed: ComputedFields?
 ) : EntryRow {
-    private val values = lazy { decodeFieldValues(fieldValuesJson) }
+    private val values = lazy {
+        val stored = decodeFieldValues(fieldValuesJson)
+        computed?.run { merge(stored, evaluateRow(stored)) } ?: stored
+    }
 
     override val fieldValues: Map<Long, FieldValue> get() = values.value
 
@@ -190,7 +207,8 @@ private class LazyEntryRow(
         eventTypeIcon == other.eventTypeIcon &&
         note == other.note &&
         createdAt == other.createdAt &&
-        fieldValuesJson == other.fieldValuesJson
+        fieldValuesJson == other.fieldValuesJson &&
+        computed == other.computed
 
     override fun hashCode(): Int {
         var result = id.hashCode()
@@ -202,6 +220,7 @@ private class LazyEntryRow(
         result = 31 * result + note.hashCode()
         result = 31 * result + createdAt.hashCode()
         result = 31 * result + fieldValuesJson.hashCode()
+        result = 31 * result + computed.hashCode()
         return result
     }
 }
@@ -211,8 +230,13 @@ private class LazyEntryRow(
  * denormalized type columns exactly as [toDomain] does. Cheap enough to run over
  * a whole table on every database change; use it for lists, and [toDomain] when
  * the caller actually needs every value.
+ *
+ * [computed] are the computed fields of the entry's event, or null if it has none.
  */
-fun EventEntryEntity.toRow(type: EventTypeEntity?): EntryRow = LazyEntryRow(
+fun EventEntryEntity.toRow(
+    type: EventTypeEntity?,
+    computed: ComputedFields? = null
+): EntryRow = LazyEntryRow(
     id = id,
     eventTypeId = eventTypeId,
     eventTypeName = type?.name ?: NO_TYPE.eventTypeName,
@@ -221,7 +245,8 @@ fun EventEntryEntity.toRow(type: EventTypeEntity?): EntryRow = LazyEntryRow(
     eventTypeIcon = type?.iconName ?: NO_TYPE.eventTypeIcon,
     note = note,
     createdAt = createdAt,
-    fieldValuesJson = fieldValuesJson
+    fieldValuesJson = fieldValuesJson,
+    computed = computed
 )
 
 /** Test hook: whether this row's values have been decoded yet. An already-decoded
@@ -291,3 +316,7 @@ fun ChartConfig.toEntity() = ChartConfigEntity(
     sortOrder = sortOrder,
     createdAt = createdAt
 )
+
+/** PENDING is the safe reading of a state that cannot be read: the calendar event is pushed again. */
+val CalendarLinkEntity.linkState: LinkState
+    get() = runCatching { LinkState.valueOf(state) }.getOrDefault(LinkState.PENDING)

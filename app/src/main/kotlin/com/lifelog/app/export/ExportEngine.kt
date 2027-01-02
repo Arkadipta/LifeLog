@@ -298,7 +298,7 @@ class ExportEngine @Inject constructor(
     // ── Private helpers ───────────────────────────────────────────────────────
 
     private suspend fun writeZipCsv(outputStream: BufferedOutputStream) {
-        val eventTypes = eventRepository.getAllEventTypesForExport()
+        val eventTypes = eventRepository.getActiveEventTypesForExport()
         ZipOutputStream(outputStream).use { zip ->
             // Metadata without entries (for structure + field definitions)
             val data = buildExportData()
@@ -337,8 +337,8 @@ class ExportEngine @Inject constructor(
 
     // ── Entity → Row mappers ──────────────────────────────────────────────────
 
-    private fun EventTypeEntity.toRow() = EventTypeRow(id, name, description, category, colorArgb, iconName, createdAt, updatedAt)
-    private fun EventFieldEntity.toRow() = EventFieldRow(id, eventTypeId, name, type, optionsJson, unit, isRequired, sortOrder)
+    private fun EventTypeEntity.toRow() = EventTypeRow(id, name, description, category, colorArgb, iconName, createdAt, updatedAt, archivedAt)
+    private fun EventFieldEntity.toRow() = EventFieldRow(id, eventTypeId, name, type, optionsJson, unit, isRequired, sortOrder, computedSpecJson)
     private fun EventEntryEntity.toRow() = EventEntryRow(id, eventTypeId, fieldValuesJson, note, createdAt, updatedAt)
     private fun ReminderEntity.toRow() = ReminderRow(id, eventTypeId, title, message, deliveryType, recurrenceType, recurrenceRuleJson, snoozeMinutes, nextTriggerAt, isActive)
     private fun ChartConfigEntity.toRow() = ChartConfigRow(id, eventTypeId, configJson, sortOrder, createdAt)

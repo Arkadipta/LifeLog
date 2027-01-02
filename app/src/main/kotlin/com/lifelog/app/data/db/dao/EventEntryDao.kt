@@ -11,8 +11,15 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface EventEntryDao {
 
-    @Query("SELECT * FROM event_entries ORDER BY createdAt DESC")
-    fun observeAll(): Flow<List<EventEntryEntity>>
+    @Query(
+        """
+        SELECT e.* FROM event_entries e
+        JOIN event_types t ON t.id = e.eventTypeId
+        WHERE t.archivedAt IS NULL
+        ORDER BY e.createdAt DESC
+        """
+    )
+    fun observeForActiveEvents(): Flow<List<EventEntryEntity>>
 
     @Query("SELECT * FROM event_entries WHERE eventTypeId = :eventTypeId ORDER BY createdAt DESC")
     fun observeByEventType(eventTypeId: Long): Flow<List<EventEntryEntity>>
@@ -20,7 +27,20 @@ interface EventEntryDao {
     @Query("SELECT * FROM event_entries WHERE id = :id")
     suspend fun getById(id: Long): EventEntryEntity?
 
-    @Query("SELECT * FROM event_entries ORDER BY createdAt DESC LIMIT :limit")
+    /** Ids with no entry are absent from the result. SQLite limits bound arguments, so pass at most 50 ids. */
+    @Query("SELECT * FROM event_entries WHERE id IN (:ids)")
+    suspend fun getByIds(ids: List<Long>): List<EventEntryEntity>
+
+    /** The newest [limit] entries of active events: archived events are left out before the limit applies. */
+    @Query(
+        """
+        SELECT e.* FROM event_entries e
+        JOIN event_types t ON t.id = e.eventTypeId
+        WHERE t.archivedAt IS NULL
+        ORDER BY e.createdAt DESC
+        LIMIT :limit
+        """
+    )
     suspend fun getRecent(limit: Int): List<EventEntryEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -37,9 +57,6 @@ interface EventEntryDao {
 
     @Query("SELECT * FROM event_entries WHERE eventTypeId = :eventTypeId ORDER BY createdAt ASC")
     suspend fun getAllForExport(eventTypeId: Long): List<EventEntryEntity>
-
-    @Query("SELECT * FROM event_entries WHERE eventTypeId = :eventTypeId ORDER BY createdAt DESC LIMIT 1")
-    suspend fun getLatestForEventType(eventTypeId: Long): EventEntryEntity?
 
     @Query("SELECT * FROM event_entries WHERE eventTypeId = :eventTypeId ORDER BY createdAt DESC LIMIT :limit")
     suspend fun getRecentByEventType(eventTypeId: Long, limit: Int): List<EventEntryEntity>

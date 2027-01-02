@@ -24,6 +24,8 @@ data class CreateReminderUiState(
     val message: String = "",
     val eventTypeId: Long? = null,
     val eventTypeName: String? = null,
+    /** The linked event is archived, so the reminder is saved switched off. */
+    val eventTypeArchived: Boolean = false,
     val deliveryType: DeliveryType = DeliveryType.NOTIFICATION,
     val recurrenceRule: RecurrenceRule = RecurrenceRule(type = RecurrenceType.DAILY),
     val snoozeMinutes: Int = Reminder.DEFAULT_SNOOZE_MINUTES,
@@ -54,7 +56,7 @@ class CreateReminderViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            eventRepository.observeAllEventTypes().collect { types ->
+            eventRepository.observeActiveEventTypes().collect { types ->
                 _state.update { it.copy(eventTypes = types) }
             }
         }
@@ -65,12 +67,14 @@ class CreateReminderViewModel @Inject constructor(
         reminderLoaded = true
         viewModelScope.launch {
             val reminder = reminderRepository.getById(id) ?: return@launch
+            val eventArchived = reminderRepository.isEventArchived(reminder.eventTypeId)
             _state.update {
                 it.copy(
                     title = reminder.title,
                     message = reminder.message,
                     eventTypeId = reminder.eventTypeId,
                     eventTypeName = reminder.eventTypeName,
+                    eventTypeArchived = eventArchived,
                     deliveryType = reminder.deliveryType,
                     recurrenceRule = reminder.recurrenceRule,
                     snoozeMinutes = reminder.snoozeMinutes,
@@ -84,7 +88,10 @@ class CreateReminderViewModel @Inject constructor(
 
     fun setTitle(v: String) = _state.update { it.copy(title = v, titleError = null) }
     fun setMessage(v: String) = _state.update { it.copy(message = v) }
-    fun setEventType(id: Long?, name: String?) = _state.update { it.copy(eventTypeId = id, eventTypeName = name) }
+    /** The picker offers active events only, so a new link is never to an archived one. */
+    fun setEventType(id: Long?, name: String?) = _state.update {
+        it.copy(eventTypeId = id, eventTypeName = name, eventTypeArchived = false)
+    }
     fun setDeliveryType(v: DeliveryType) = _state.update { it.copy(deliveryType = v) }
 
     /**

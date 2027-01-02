@@ -3,15 +3,19 @@ package com.lifelog.app.data.db
 import com.lifelog.app.data.db.entity.ChartConfigEntity
 import com.lifelog.app.data.db.entity.EventEntryEntity
 import com.lifelog.app.data.db.entity.EventFieldEntity
+import com.lifelog.app.data.db.entity.EventTypeEntity
 import com.lifelog.app.data.db.entity.ReminderEntity
+import com.lifelog.app.domain.model.BucketUnit
 import com.lifelog.app.domain.model.ChartType
 import com.lifelog.app.domain.model.DeliveryType
 import com.lifelog.app.domain.model.FieldType
 import com.lifelog.app.domain.model.FieldValue
 import com.lifelog.app.domain.model.RecurrenceRule
 import com.lifelog.app.domain.model.StoredChartConfig
+import com.lifelog.app.domain.model.isComputed
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -23,6 +27,20 @@ import org.junit.Test
  * mapper and with it every screen reading the table.
  */
 class MappersDecodeTest {
+
+    // ── EventTypeEntity ──────────────────────────────────────────────────────
+
+    @Test
+    fun `an event's archive time survives the round trip through the domain`() {
+        val archived = EventTypeEntity(id = 3, name = "Mood", colorArgb = 1, archivedAt = 5_000L)
+        assertEquals(5_000L, archived.toDomain().archivedAt)
+        assertTrue(archived.toDomain().isArchived)
+        assertEquals(archived, archived.toDomain().toEntity())
+
+        val active = archived.copy(archivedAt = null)
+        assertFalse(active.toDomain().isArchived)
+        assertEquals(active, active.toDomain().toEntity())
+    }
 
     // ── EventFieldEntity ─────────────────────────────────────────────────────
 
@@ -68,6 +86,28 @@ class MappersDecodeTest {
         val field = fieldEntity(optionsJson = "not json").toDomain()
         assertEquals(emptyList<String>(), field.options)
         assertEquals(FieldType.CHOICE, field.type)
+    }
+
+    @Test
+    fun `a field's formula passes through as text, readable or not`() {
+        val specs = listOf(null, """{"version":1,"source":"{4}"}""", """{ "version": 99 }""", "not json", "")
+        for (spec in specs) {
+            val stored = fieldEntity(type = "NUMERIC").copy(computedSpecJson = spec)
+            assertEquals(spec, stored.toDomain().computedSpecJson)
+            assertEquals(stored, stored.toDomain().toEntity())
+        }
+    }
+
+    @Test
+    fun `only a number field with a formula is computed`() {
+        fun isComputed(type: String, spec: String?) =
+            fieldEntity(type = type).copy(computedSpecJson = spec).toDomain().isComputed
+        val spec = """{"version":1,"source":"{4}"}"""
+        assertTrue(isComputed("NUMERIC", spec))
+        assertTrue("unreadable, but still not an entered field", isComputed("NUMERIC", "not json"))
+        assertFalse(isComputed("NUMERIC", null))
+        assertFalse(isComputed("TEXT", spec))
+        assertFalse(isComputed("CHOICE", spec))
     }
 
     // ── EventEntryEntity ─────────────────────────────────────────────────────
@@ -163,6 +203,24 @@ class MappersDecodeTest {
             StoredChartConfig.Unreadable("row-id"),
             chartEntity("""{"type":"SPIDER","numericFieldIds":[]}""").toDomain()
         )
+    }
+
+    @Test
+    fun `a chart stored without a bucket unit groups automatically and stays that way`() {
+        val stored = chartEntity("""{"type":"LINE","numericFieldIds":[4]}""").toDomain()
+        val config = (stored as StoredChartConfig.Readable).config
+        assertNull(config.bucketUnit)
+        assertFalse(config.toEntity().configJson.contains("bucketUnit"))
+    }
+
+    @Test
+    fun `a chosen bucket unit survives the round trip`() {
+        val stored = chartEntity(
+            """{"type":"LINE","numericFieldIds":[4],"bucketUnit":"CALENDAR_MONTH"}"""
+        ).toDomain()
+        val config = (stored as StoredChartConfig.Readable).config
+        assertEquals(BucketUnit.CALENDAR_MONTH, config.bucketUnit)
+        assertEquals(stored, config.toEntity().toDomain())
     }
 
     // ── ReminderEntity (pre-existing fallbacks, pinned as part of the policy) ─

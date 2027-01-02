@@ -129,18 +129,6 @@ class ChartTickGeneratorTest {
     }
 
     @Test
-    fun `marker pattern follows bucket resolution`() {
-        val noon = at(2026, Calendar.MAY, 20)
-        // Hourly buckets include the time; daily add the weekday; weekly drop
-        // it; monthly switch to month + year.
-        assertEquals("MMM d, HH:mm", ChartTickGenerator.markerPattern(listOf(noon, noon + HOUR)))
-        assertEquals("EEE, MMM d", ChartTickGenerator.markerPattern(listOf(noon, noon + DAY)))
-        assertEquals("MMM d", ChartTickGenerator.markerPattern(listOf(noon, noon + 7 * DAY)))
-        assertEquals("MMM yyyy", ChartTickGenerator.markerPattern(listOf(noon, noon + 30 * DAY)))
-        assertEquals("MMM d", ChartTickGenerator.markerPattern(listOf(noon)))
-    }
-
-    @Test
     fun `wider charts get more ticks`() {
         val monday = at(2026, Calendar.MAY, 11)
         val timestamps = (0 until 14).map { monday + it * DAY }
@@ -148,5 +136,16 @@ class ChartTickGeneratorTest {
 
         assertTrue("expected at least 5 ticks, got ${ticks.size}", ticks.size >= 5)
         assertDistinct(ticks.map { it.label })
+    }
+
+    @Test
+    fun `hourly buckets over a week are ticked at the start of a day`() {
+        val firstHour = at(2026, Calendar.MAY, 14, 0, 30)
+        val timestamps = (0 until 7 * 24).map { firstHour + it * HOUR }
+
+        val ticks = generate(timestamps)
+        assertEquals(listOf(0, 48, 96, 144), ticks.map { it.bucketIndex })
+        assertEquals(listOf("Thu 14", "Sat 16", "Mon 18", "Wed 20"), ticks.map { it.label })
+        assertEquals(4, generate(timestamps, maxTicks = 6).size)
     }
 }

@@ -37,12 +37,12 @@ class EventsViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), EventSortOption.DEFAULT)
 
     val availableTags: StateFlow<List<String>> =
-        repository.observeAllEventTypes()
+        repository.observeActiveEventTypes()
             .map { filterUseCase.extractTags(it) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val eventTypes: StateFlow<List<EventType>> = combine(
-        repository.observeAllEventTypes(),
+        repository.observeActiveEventTypes(),
         _searchQuery,
         _filterState,
         sortOption

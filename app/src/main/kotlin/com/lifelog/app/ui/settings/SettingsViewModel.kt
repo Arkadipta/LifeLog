@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.work.WorkManager
+import com.lifelog.app.data.repository.EventRepository
 import com.lifelog.app.data.repository.UserPreferences
 import com.lifelog.app.data.repository.UserPreferencesRepository
 import com.lifelog.app.export.AutoBackupWorker
@@ -47,7 +48,8 @@ class SettingsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val prefsRepo: UserPreferencesRepository,
     private val exportEngine: ExportEngine,
-    private val importEngine: ImportEngine
+    private val importEngine: ImportEngine,
+    eventRepository: EventRepository
 ) : ViewModel() {
 
     val prefs: StateFlow<UserPreferences> = prefsRepo.userPreferences
@@ -62,6 +64,10 @@ class SettingsViewModel @Inject constructor(
         .map { it.backupDirUri }
         .distinctUntilChanged()
         .map { exportEngine.locationStatusFor(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** Null until the first count is read. */
+    val archivedEventCount: StateFlow<Int?> = eventRepository.observeArchivedEventCount()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private val _exportState = MutableStateFlow(ExportUiState())

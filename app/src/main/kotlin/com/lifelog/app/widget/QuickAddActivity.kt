@@ -55,6 +55,8 @@ class QuickAddActivity : ComponentActivity() {
                         // The event was deleted after this widget/notification was
                         // created — explain rather than flash an unusable form.
                         onEventMissing = { finishMissingEvent(notificationId) },
+                        // The widget stays bound: it works again once the event is unarchived.
+                        onEventArchived = { finishWith("This event is archived", notificationId) },
                         onViewHistory = { id ->
                             if (notificationId != -1) {
                                 NotificationManagerCompat.from(this).cancel(notificationId)
@@ -78,11 +80,14 @@ class QuickAddActivity : ComponentActivity() {
         }
     }
 
-    private fun finishMissingEvent(notificationId: Int) {
+    private fun finishMissingEvent(notificationId: Int) =
+        finishWith("This event no longer exists", notificationId)
+
+    private fun finishWith(message: String, notificationId: Int) {
         if (notificationId != -1) {
             NotificationManagerCompat.from(this).cancel(notificationId)
         }
-        Toast.makeText(this, "This event no longer exists", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
         finish()
     }
 

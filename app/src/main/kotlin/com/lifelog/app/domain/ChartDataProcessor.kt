@@ -1,6 +1,8 @@
 package com.lifelog.app.domain
 
+import com.lifelog.app.domain.model.AggregationInfo
 import com.lifelog.app.domain.model.AggregationStrategy
+import com.lifelog.app.domain.model.BucketUnit
 import com.lifelog.app.domain.model.ChartConfig
 import com.lifelog.app.domain.model.ChartData
 import com.lifelog.app.domain.model.ChartType
@@ -19,6 +21,14 @@ object ChartDataProcessor {
 
     private const val MS_PER_HOUR = 3_600_000L
     private const val MS_PER_DAY = 86_400_000L
+
+    /** Most buckets a chosen unit may lay out, so a long history stays quick to draw and legible. */
+    const val MAX_LINE_BUCKETS = 400
+    const val MAX_BAR_BUCKETS = 120
+
+    /** The units a chart can be set to, finest first: each falls back to the next. */
+    private val SELECTABLE_UNITS =
+        listOf(BucketUnit.HOUR, BucketUnit.DAY, BucketUnit.WEEK, BucketUnit.CALENDAR_MONTH)
 
     private val PALETTE = listOf(
         0xFF6750A4, 0xFF409CFF, 0xFF4CAF50, 0xFFFF9800, 0xFFF44336,
@@ -145,35 +155,145 @@ object ChartDataProcessor {
     // ── Bucketing ─────────────────────────────────────────────────────────────
 
     /**
-     * Returns ordered (representativeTimestampMs, entriesInBucket) pairs for the
-     * given time range ending at [anchorMs]. All buckets are returned even if
-     * empty, so every series shares the same bucket index space.
-     *
-     * [sortedEntries] must be in ascending [EventEntry.createdAt] order: the
-     * buckets tile one contiguous span, so a single walk in step with the sorted
-     * entries fills every one of them. This used to re-filter the whole list once
-     * per bucket — up to 26 passes over every entry of the window, per chart.
+     * n + 1 [edges], oldest first, bounding n contiguous half-open buckets, and
+     * what each bucket is: see [AggregationInfo.unit] and [AggregationInfo.bucketMillis].
      */
-    private fun buildBuckets(
+    private class BucketGrid(
+        val edges: List<Long>,
+        val unit: BucketUnit?,
+        val bucketMillis: Long?
+    )
+
+    /** The unit [range] is automatically grouped by, or null for *All*, where it follows the data's span. */
+    fun bucketUnitFor(range: TimeRange): BucketUnit? = when (range) {
+        TimeRange.DAY -> BucketUnit.HOUR
+        TimeRange.WEEK -> BucketUnit.DAY
+        TimeRange.MONTH -> BucketUnit.WEEK
+        TimeRange.YEAR -> BucketUnit.CALENDAR_MONTH
+        TimeRange.ALL -> null
+    }
+
+    /**
+     * The units a chart of [type] over [range] can be set to instead of its
+     * automatic one, finest first. Empty when there is no choice.
+     */
+    fun bucketUnitOptions(type: ChartType, range: TimeRange): List<BucketUnit> {
+        if (type != ChartType.LINE && type != ChartType.BAR) return emptyList()
+        // Hours of a week and days of a year are more columns than a bar chart can show.
+        val line = type == ChartType.LINE
+        return when (range) {
+            TimeRange.DAY -> emptyList()
+            TimeRange.WEEK -> if (line) listOf(BucketUnit.HOUR) else emptyList()
+            TimeRange.MONTH -> listOf(BucketUnit.DAY)
+            TimeRange.YEAR ->
+                if (line) listOf(BucketUnit.DAY, BucketUnit.WEEK) else listOf(BucketUnit.WEEK)
+            TimeRange.ALL ->
+                listOf(BucketUnit.DAY, BucketUnit.WEEK, BucketUnit.CALENDAR_MONTH)
+        }
+    }
+
+    private fun nominalMillis(unit: BucketUnit?): Long? = when (unit) {
+        BucketUnit.HOUR -> MS_PER_HOUR
+        BucketUnit.DAY -> MS_PER_DAY
+        BucketUnit.WEEK -> 7 * MS_PER_DAY
+        BucketUnit.DAYS_30 -> 30 * MS_PER_DAY
+        BucketUnit.CALENDAR_MONTH, BucketUnit.EVEN, null -> null
+    }
+
+    /**
+     * The grid for the unit [config] asks for, or null when the automatic one
+     * applies: no unit is set, the range does not offer it, or the history is
+     * too long for even the coarsest unit.
+     *
+     * A fixed range keeps its window. The grid is laid back from the end of the
+     * anchor's day, and a bucket that would begin before the window is clipped to
+     * its start, which only the oldest week of a year ever is. *All* has no
+     * window: its grid runs from the start of the unit holding the oldest entry
+     * to the end of the unit holding the newest, so no bucket is cut short.
+     */
+    private fun chosenGrid(
+        config: ChartConfig,
         sortedEntries: List<EventEntry>,
         timeRange: TimeRange,
         anchorMs: Long,
         dayMath: DayMath
-    ): List<Pair<Long, List<EventEntry>>> {
-        if (timeRange == TimeRange.ALL) {
-            if (sortedEntries.isEmpty()) return emptyList()
-            // A history logged at a single instant has no span to bin.
-            val minTime = sortedEntries.first().createdAt
-            if (minTime == sortedEntries.last().createdAt) return listOf(Pair(minTime, sortedEntries))
+    ): BucketGrid? {
+        val chosen = config.bucketUnit
+            ?.takeIf { it in bucketUnitOptions(config.type, timeRange) } ?: return null
+        val maxBuckets =
+            if (config.type == ChartType.BAR) MAX_BAR_BUCKETS else MAX_LINE_BUCKETS
+        val windowStart = config.timeRangeDays?.takeIf { timeRange != TimeRange.ALL }
+            ?.let { windowStartMs(config, it, anchorMs, dayMath) }
+        val firstMs = windowStart ?: sortedEntries.first().createdAt
+        val lastMs = if (windowStart != null) anchorMs else sortedEntries.last().createdAt
+
+        for (unit in SELECTABLE_UNITS.dropWhile { it != chosen }) {
+            val edges = calendarEdges(firstMs, lastMs, unit, maxBuckets, dayMath) ?: continue
+            return BucketGrid(
+                if (windowStart != null) listOf(windowStart) + edges.drop(1) else edges,
+                unit,
+                nominalMillis(unit)
+            )
         }
-        val edges = bucketEdges(sortedEntries, timeRange, anchorMs, dayMath)
-        if (edges.size < 2) return emptyList()
-        return distribute(sortedEntries, edges)
+        return null
     }
 
     /**
-     * The bucket boundaries for [timeRange], oldest first: n + 1 edges bounding n
-     * contiguous half-open buckets.
+     * Edges of whole calendar [unit]s, oldest first, from the one holding
+     * [firstMs] to the one holding [lastMs]; null when that takes more than
+     * [maxBuckets]. Weeks are 7-day blocks counted back from the end of
+     * [lastMs]'s day.
+     */
+    private fun calendarEdges(
+        firstMs: Long,
+        lastMs: Long,
+        unit: BucketUnit,
+        maxBuckets: Int,
+        dayMath: DayMath
+    ): List<Long>? = with(dayMath) {
+        if (unit == BucketUnit.HOUR) {
+            val days = calendarEdges(firstMs, lastMs, BucketUnit.DAY, maxBuckets, dayMath)
+                ?: return null
+            val hours = days.zipWithNext(::hourStarts).flatten() + days.last()
+            return hours.takeIf { it.size - 1 <= maxBuckets }
+        }
+
+        val lastMidnight = midnightOf(lastMs)
+        // Midnight is taken again after the shift: where DST skips it, the last
+        // day starts at 01:00, and shifting that would put every edge at 01:00.
+        fun edge(unitsBack: Int): Long = when (unit) {
+            BucketUnit.DAY -> midnightOf(addDays(lastMidnight, 1 - unitsBack))
+            BucketUnit.WEEK -> midnightOf(addDays(lastMidnight, 1 - 7 * unitsBack))
+            BucketUnit.CALENDAR_MONTH -> firstOfMonth(lastMs, monthsAgo = unitsBack - 1)
+            BucketUnit.HOUR, BucketUnit.DAYS_30, BucketUnit.EVEN -> error("No calendar edges for $unit")
+        }
+
+        val newestFirst = mutableListOf(edge(0))
+        while (newestFirst.last() > firstMs) {
+            if (newestFirst.size > maxBuckets) return null
+            newestFirst.add(edge(newestFirst.size))
+        }
+        newestFirst.reversed()
+    }
+
+    /**
+     * Starts of the hourly buckets that tile the local day `[dayStart, dayEnd)`
+     * exactly, so a DST day yields 23 or 25 of them rather than 24 that overrun
+     * or fall short.
+     */
+    private fun hourStarts(dayStart: Long, dayEnd: Long): List<Long> = buildList {
+        var edge = dayStart
+        while (edge < dayEnd) {
+            add(edge)
+            // minOf keeps the trailing bucket inside the day in the
+            // half-hour-offset zones where a shift isn't a whole hour.
+            edge = minOf(edge + MS_PER_HOUR, dayEnd)
+        }
+    }
+
+    /**
+     * The automatic bucket grid for [timeRange] ending at [anchorMs]. [sortedEntries] must
+     * be non-empty and in ascending [EventEntry.createdAt] order.
      *
      * Day boundaries come from [DayMath.addDays], never from a fixed 24 hours, so
      * the grid stays pinned to local midnight across a DST transition — otherwise
@@ -188,23 +308,12 @@ object ChartDataProcessor {
         timeRange: TimeRange,
         anchorMs: Long,
         dayMath: DayMath
-    ): List<Long> = with(dayMath) {
-        when (timeRange) {
-            // Hourly buckets tile the anchor's local day exactly, so a DST day
-            // yields 23 or 25 of them rather than 24 that overrun or fall short.
+    ): BucketGrid = with(dayMath) {
+        val edges: List<Long> = when (timeRange) {
             TimeRange.DAY -> {
                 val dayStart = midnightOf(anchorMs)
                 val dayEnd = addDays(dayStart, 1)
-                buildList {
-                    var edge = dayStart
-                    while (edge < dayEnd) {
-                        add(edge)
-                        // minOf keeps the trailing bucket inside the day in the
-                        // half-hour-offset zones where a shift isn't a whole hour.
-                        edge = minOf(edge + MS_PER_HOUR, dayEnd)
-                    }
-                    add(dayEnd)
-                }
+                hourStarts(dayStart, dayEnd) + dayEnd
             }
 
             // Seven daily buckets ending with the anchor's own day.
@@ -225,27 +334,33 @@ object ChartDataProcessor {
             TimeRange.ALL -> {
                 val minTime = sortedEntries.first().createdAt
                 val span = sortedEntries.last().createdAt - minTime
+                // A history logged at a single instant has no span to bin: one
+                // bucket, just wide enough to hold that instant.
+                if (span == 0L) return BucketGrid(listOf(minTime, minTime + 1), null, null)
                 // Bin by natural calendar units so axis labels stay distinct;
                 // only very long histories fall back to 20 even bins. These bins
                 // start at the oldest entry rather than at midnight, so they are
                 // elapsed-time spans by design and take no DST adjustment.
-                val binSize = when {
-                    span <= 26 * MS_PER_HOUR -> MS_PER_HOUR
-                    span <= 20 * MS_PER_DAY -> MS_PER_DAY
-                    span <= 140 * MS_PER_DAY -> 7 * MS_PER_DAY
-                    span <= 600 * MS_PER_DAY -> 30 * MS_PER_DAY
-                    else -> (span + 19) / 20
+                val unit = when {
+                    span <= 26 * MS_PER_HOUR -> BucketUnit.HOUR
+                    span <= 20 * MS_PER_DAY -> BucketUnit.DAY
+                    span <= 140 * MS_PER_DAY -> BucketUnit.WEEK
+                    span <= 600 * MS_PER_DAY -> BucketUnit.DAYS_30
+                    else -> BucketUnit.EVEN
                 }
+                val binSize = nominalMillis(unit) ?: ((span + 19) / 20)
                 val binCount = (span / binSize + 1).toInt()
-                (0..binCount).map { minTime + it * binSize }
+                return BucketGrid((0..binCount).map { minTime + it * binSize }, unit, binSize)
             }
         }
+        val unit = bucketUnitFor(timeRange)
+        BucketGrid(edges, unit, nominalMillis(unit))
     }
 
     /**
      * Splits [sortedEntries] across the half-open ranges between [edges] in one
-     * pass, labelling each bucket with its own midpoint — a 23- or 25-hour day
-     * puts that somewhere other than the arithmetic middle of a fixed step.
+     * pass: ascending input lets a single walk fill every bucket. All buckets are
+     * returned even if empty, so every series shares the same bucket index space.
      *
      * An entry outside the outermost edges — one dated into the future, say,
      * which the anchor logic admits but no bucket covers — belongs to no bucket
@@ -254,7 +369,7 @@ object ChartDataProcessor {
     private fun distribute(
         sortedEntries: List<EventEntry>,
         edges: List<Long>
-    ): List<Pair<Long, List<EventEntry>>> {
+    ): List<List<EventEntry>> {
         val bucketCount = edges.size - 1
         val contents = List(bucketCount) { mutableListOf<EventEntry>() }
         var index = 0
@@ -264,7 +379,7 @@ object ChartDataProcessor {
             if (index == bucketCount) break
             if (entry.createdAt >= edges[index]) contents[index].add(entry)
         }
-        return List(bucketCount) { Pair(midpoint(edges[it], edges[it + 1]), contents[it]) }
+        return contents
     }
 
     // ── Cartesian (Line + Bar) builder ────────────────────────────────────────
@@ -279,16 +394,20 @@ object ChartDataProcessor {
     ): ChartData {
         val fieldMap = fields.associateBy { it.id }
         val timeRange = TimeRange.fromDays(config.timeRangeDays)
-        val buckets = buildBuckets(entries.sortedBy { it.createdAt }, timeRange, anchorMs, dayMath)
-        val timestamps = buckets.map { it.first }
+        val sorted = entries.sortedBy { it.createdAt }
+        val grid = chosenGrid(config, sorted, timeRange, anchorMs, dayMath)
+            ?: bucketEdges(sorted, timeRange, anchorMs, dayMath)
+        val buckets = distribute(sorted, grid.edges)
 
         val series = config.numericFieldIds.mapNotNull { fieldId ->
             val field = fieldMap[fieldId] ?: return@mapNotNull null
             val seriesColor = config.fieldColors[fieldId] ?: config.colorArgb
-            val points = buckets.mapIndexedNotNull { idx, (_, bucketEntries) ->
+            val points = buckets.mapIndexedNotNull { idx, bucketEntries ->
                 val values = numericValues(bucketEntries, fieldId)
                 if (values.isEmpty()) null
-                else ChartData.Cartesian.Point(idx, aggregate(values, config.aggregation))
+                else ChartData.Cartesian.Point(
+                    idx, aggregate(values, config.aggregation), values.size
+                )
             }
             if (points.isEmpty()) null
             else ChartData.Cartesian.Series(
@@ -297,8 +416,24 @@ object ChartDataProcessor {
             )
         }
 
-        return if (series.isEmpty()) ChartData.Empty
-               else ChartData.Cartesian(config.type, series, timestamps, anchoredEndMs)
+        if (series.isEmpty()) return ChartData.Empty
+        return ChartData.Cartesian(
+            type = config.type,
+            series = series,
+            bucketTimestamps = grid.edges.zipWithNext(::midpoint),
+            bucketEdges = grid.edges,
+            aggregation = AggregationInfo(
+                grouped = true,
+                unit = grid.unit,
+                bucketMillis = grid.bucketMillis,
+                strategy = config.aggregation,
+                // Every windowed entry has a plotted value; the buckets leave
+                // out only those dated past the last one.
+                entryCount = buckets.sumOf { it.size },
+                pointCount = series.maxOf { it.points.size }
+            ),
+            anchoredEndMs = anchoredEndMs
+        )
     }
 
     // ── Pie builder ───────────────────────────────────────────────────────────
@@ -313,17 +448,22 @@ object ChartDataProcessor {
         val groupFieldId = config.groupByFieldId ?: return ChartData.Empty
 
         val accumulator = mutableMapOf<String, Double>()
+        var entryCount = 0
         for (entry in entries) {
             val numeric = (entry.fieldValues[numericFieldId] as? FieldValue.Numeric)?.value
                 ?: continue
             if (numeric <= 0) continue
             when (val groupValue = entry.fieldValues[groupFieldId]) {
-                is FieldValue.Choice ->
+                is FieldValue.Choice -> {
                     accumulator[groupValue.value] = (accumulator[groupValue.value] ?: 0.0) + numeric
-                is FieldValue.MultiSelect ->
+                    entryCount++
+                }
+                is FieldValue.MultiSelect -> {
                     groupValue.values.forEach { tag ->
                         accumulator[tag] = (accumulator[tag] ?: 0.0) + numeric
                     }
+                    if (groupValue.values.isNotEmpty()) entryCount++
+                }
                 else -> Unit
             }
         }
@@ -337,7 +477,21 @@ object ChartDataProcessor {
         val unit = if (config.showUnits) {
             fields.firstOrNull { it.id == numericFieldId }?.unit.orEmpty()
         } else ""
-        return ChartData.Pie(slices, anchoredEndMs, unit)
+        return ChartData.Pie(
+            slices = slices,
+            aggregation = AggregationInfo(
+                grouped = true,
+                unit = null,
+                bucketMillis = null,
+                // Slices are always totals; the stored strategy is ignored.
+                strategy = AggregationStrategy.SUM,
+                entryCount = entryCount,
+                pointCount = slices.size
+            ),
+            groupFieldName = fields.firstOrNull { it.id == groupFieldId }?.name.orEmpty(),
+            anchoredEndMs = anchoredEndMs,
+            unit = unit
+        )
     }
 
     // ── Heatmap builder ───────────────────────────────────────────────────────
@@ -417,6 +571,7 @@ object ChartDataProcessor {
         if (week.any { it != null }) columns.add(ChartData.Heatmap.Week(week.toList()))
 
         val dayValues = perDayAggregated.values
+        val drawnDays = columns.flatMap { it.days }.filterNotNull().filter { it.entryCount > 0 }
         return ChartData.Heatmap(
             columns = columns,
             monthLabels = monthLabels(gridStart, columns.size, dayMath),
@@ -425,9 +580,17 @@ object ChartDataProcessor {
             maxValue = dayValues.max(),
             diverging = dayValues.min() < 0.0,
             daysWithData = perDayValues.size,
+            aggregation = AggregationInfo(
+                grouped = true,
+                unit = BucketUnit.DAY,
+                bucketMillis = MS_PER_DAY,
+                strategy = config.aggregation,
+                entryCount = drawnDays.sumOf { it.entryCount },
+                pointCount = drawnDays.size
+            ),
+            isBoolean = isBoolean,
             unit = if (config.showUnits && !isBoolean) field.unit else "",
             fieldName = field.name,
-            aggregation = config.aggregation,
             anchoredEndMs = anchoredEndMs
         )
     }

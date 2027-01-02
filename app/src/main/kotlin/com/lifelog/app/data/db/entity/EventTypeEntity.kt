@@ -12,5 +12,7 @@ data class EventTypeEntity(
     val colorArgb: Int,
     val iconName: String = "star",
     val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    /** When the event was archived; null while it is active. */
+    val archivedAt: Long? = null
 )

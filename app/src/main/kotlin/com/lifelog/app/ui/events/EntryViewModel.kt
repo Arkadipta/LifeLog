@@ -3,10 +3,13 @@ package com.lifelog.app.ui.events
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lifelog.app.data.repository.EventRepository
+import com.lifelog.app.domain.compute.ComputedFields
 import com.lifelog.app.domain.model.EventEntry
+import com.lifelog.app.domain.model.EventField
 import com.lifelog.app.domain.model.EventType
 import com.lifelog.app.domain.model.FieldType
 import com.lifelog.app.domain.model.FieldValue
+import com.lifelog.app.domain.model.isComputed
 import com.lifelog.app.notifications.ReminderCoordinator
 import com.lifelog.app.widget.WidgetUpdater
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -23,16 +26,47 @@ import javax.inject.Inject
 data class EntryFormState(
     val eventType: EventType? = null,
     val fieldValues: Map<Long, FieldValue> = emptyMap(),
+    /** The formulas of [eventType], set together with it by [withEventType]. */
+    val computedFields: ComputedFields = ComputedFields.compile(emptyList()),
+    /** What [computedFields] give for [fieldValues]. Shown, but never saved. */
+    val computedValues: Map<Long, Double> = emptyMap(),
     val note: String = "",
     val createdAt: Long = System.currentTimeMillis(),
     val isLoading: Boolean = false,
     val existingEntryId: Long = 0L,
     /** The event type (or the entry being edited) no longer exists — the form cannot save. */
     val eventTypeMissing: Boolean = false,
+    /** The event is archived and takes no new entries. Never set when editing an existing one. */
+    val eventTypeArchived: Boolean = false,
     val errorMessage: String? = null,
     /** Ids of required fields ([EventField.isRequired]) left empty by the last save attempt. */
     val fieldErrors: Set<Long> = emptySet()
 )
+
+/** The form for [eventType], with its formulas evaluated. */
+fun EntryFormState.withEventType(eventType: EventType): EntryFormState {
+    val computed = ComputedFields.compile(eventType.fields)
+    return copy(
+        eventType = eventType,
+        computedFields = computed,
+        computedValues = computed.evaluateRow(fieldValues)
+    )
+}
+
+/** The form with the field's value replaced, or removed when null, and the formulas evaluated again. */
+fun EntryFormState.withFieldValue(fieldId: Long, value: FieldValue?): EntryFormState {
+    val updated = if (value == null) fieldValues - fieldId else fieldValues + (fieldId to value)
+    return copy(
+        fieldValues = updated,
+        computedValues = computedFields.evaluateRow(updated),
+        // A value just came in — clear its flagged-required error, if any.
+        fieldErrors = if (value != null) fieldErrors - fieldId else fieldErrors
+    )
+}
+
+/** What the form shows for [field]: for a computed one its result, whatever the entry has stored. */
+fun EntryFormState.shownValue(field: EventField): FieldValue? =
+    if (field.isComputed) computedValues[field.id]?.let { FieldValue.Numeric(it) } else fieldValues[field.id]
 
 /**
  * The entry this form would save, or null when it must not save: the event type
@@ -56,11 +90,12 @@ fun EntryFormState.toEventEntry(): EventEntry? {
  * [EntryFormState.fieldValues] once it holds a value (every [FieldInput] variant
  * calls `onValueChange(null)` to represent "empty"), so an untouched or cleared
  * required field is simply absent from the map — no per-type emptiness check needed.
+ * Computed fields are never missing: the user has no way to fill them in.
  */
 fun EntryFormState.missingRequiredFieldIds(): Set<Long> =
     eventType?.fields.orEmpty()
         .asSequence()
-        .filter { it.isRequired && fieldValues[it.id] == null }
+        .filter { it.isRequired && !it.isComputed && fieldValues[it.id] == null }
         .map { it.id }
         .toSet()
 
@@ -95,7 +130,14 @@ class EntryViewModel @Inject constructor(
         _state.value = EntryFormState()
         viewModelScope.launch {
             val eventType = repository.getEventType(eventTypeId)
-            _state.update { it.copy(eventType = eventType, eventTypeMissing = eventType == null) }
+            _state.update {
+                when {
+                    eventType == null -> it.copy(eventTypeMissing = true)
+                    // Not put in the state: without an event the form cannot save.
+                    eventType.isArchived -> it.copy(eventTypeArchived = true)
+                    else -> it.withEventType(eventType)
+                }
+            }
         }
     }
 
@@ -107,13 +149,12 @@ class EntryViewModel @Inject constructor(
             if (entry != null && eventType != null) {
                 _state.update {
                     it.copy(
-                        eventType = eventType,
                         fieldValues = entry.fieldValues,
                         note = entry.note,
                         createdAt = entry.createdAt,
                         existingEntryId = entry.id,
                         isLoading = false
-                    )
+                    ).withEventType(eventType)
                 }
             } else {
                 _state.update { it.copy(isLoading = false, eventTypeMissing = true) }
@@ -121,17 +162,8 @@ class EntryViewModel @Inject constructor(
         }
     }
 
-    fun setFieldValue(fieldId: Long, value: FieldValue?) {
-        _state.update {
-            val updated = it.fieldValues.toMutableMap()
-            if (value == null) updated.remove(fieldId) else updated[fieldId] = value
-            it.copy(
-                fieldValues = updated,
-                // A value just came in — clear its flagged-required error, if any.
-                fieldErrors = if (value != null) it.fieldErrors - fieldId else it.fieldErrors
-            )
-        }
-    }
+    fun setFieldValue(fieldId: Long, value: FieldValue?) =
+        _state.update { it.withFieldValue(fieldId, value) }
 
     fun setNote(note: String) = _state.update { it.copy(note = note) }
     fun setCreatedAt(time: Long) = _state.update { it.copy(createdAt = time) }
@@ -153,11 +185,8 @@ class EntryViewModel @Inject constructor(
                 return@launch
             }
             _state.update { st ->
-                st.copy(
-                    eventType = st.eventType?.let { type ->
-                        type.copy(fields = type.fields.map { if (it.id == fieldId) persisted else it })
-                    }
-                )
+                val type = st.eventType ?: return@update st
+                st.withEventType(type.copy(fields = type.fields.map { if (it.id == fieldId) persisted else it }))
             }
             setFieldValue(
                 fieldId,

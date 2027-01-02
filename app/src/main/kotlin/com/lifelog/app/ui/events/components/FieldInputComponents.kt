@@ -10,16 +10,22 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
+import com.lifelog.app.domain.FieldValueFormat
 import com.lifelog.app.domain.model.EventField
 import com.lifelog.app.domain.model.FieldType
 import com.lifelog.app.domain.model.FieldValue
 import com.lifelog.app.domain.model.LegacyValueMismatch
+import com.lifelog.app.domain.model.isComputed
 import com.lifelog.app.domain.model.legacyMismatchOf
 
 @Composable
@@ -31,6 +37,10 @@ fun FieldInput(
     modifier: Modifier = Modifier,
     isError: Boolean = false
 ) {
+    if (field.isComputed) {
+        ComputedFieldRow(field, value, modifier)
+        return
+    }
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
@@ -64,6 +74,52 @@ fun FieldInput(
                 "Required",
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall
+            )
+        }
+    }
+}
+
+/** Marks the field named before it as computed. */
+@Composable
+fun ComputedMark(style: TextStyle, modifier: Modifier = Modifier) {
+    Text(
+        "ƒ",
+        style = style,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier.semantics { contentDescription = "Computed" }
+    )
+}
+
+/** A computed field in the entry form: what its formula gives for the values entered so far. */
+@Composable
+private fun ComputedFieldRow(field: EventField, value: FieldValue?, modifier: Modifier = Modifier) {
+    val decimals = remember(field) { FieldValueFormat.decimalsFor(listOf(field))[field.id] }
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = modifier.semantics(mergeDescendants = true) {}
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    field.name,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                ComputedMark(MaterialTheme.typography.labelLarge)
+            }
+            Text(
+                value?.let { FieldValueFormat.display(field, it, decimals) } ?: "—",
+                style = MaterialTheme.typography.bodyLarge,
+                textAlign = TextAlign.End,
+                modifier = Modifier.weight(1f)
             )
         }
     }

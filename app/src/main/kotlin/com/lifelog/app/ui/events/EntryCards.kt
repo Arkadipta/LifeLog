@@ -51,12 +51,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import com.lifelog.app.domain.FieldValueFormat
 import com.lifelog.app.domain.model.EntryRow
 import com.lifelog.app.domain.model.EventField
 import com.lifelog.app.domain.model.FieldValue
+import com.lifelog.app.domain.model.isComputed
 import com.lifelog.app.domain.model.legacyMismatchOf
 import com.lifelog.app.ui.components.LifeLogCard
 import com.lifelog.app.ui.components.SwipeActionBackground
+import com.lifelog.app.ui.events.components.ComputedMark
 import com.lifelog.app.ui.is24HourFormat
 import com.lifelog.app.ui.theme.accentTileColors
 import com.lifelog.app.ui.theme.rememberAccentOnSurface
@@ -94,12 +97,6 @@ private const val FIELD_PREVIEW_FIT = 26
 private const val NOTE_PREVIEW_FIT = 32
 
 private fun String.likelyTruncatedAt(fit: Int): Boolean = length > fit || contains('\n')
-
-/** Field value with its unit appended for numeric fields ("120 mmHg"). */
-private fun fieldDisplayValue(field: EventField, value: FieldValue): String {
-    val display = value.displayString()
-    return if (value is FieldValue.Numeric && field.unit.isNotBlank()) "$display ${field.unit}" else display
-}
 
 /**
  * One day of entries as the list draws it: the sticky header's [label], the UTC
@@ -335,6 +332,10 @@ fun EntryCard(
     // The bright pastel accents need the luminance correction to stay legible as
     // text/icon directly on the card surface (raw, they wash out in light mode).
     val accentOnSurface = rememberAccentOnSurface(accent)
+    val decimals = remember(fields) { FieldValueFormat.decimalsFor(fields) }
+    val display = { field: EventField, value: FieldValue ->
+        FieldValueFormat.display(field, value, decimals[field.id])
+    }
     val orderedFields = fields.filter { entry.fieldValues.containsKey(it.id) }
     // Any value whose stored subtype no longer matches its field's declared type
     // (the field was retyped after this entry was saved) flags the card so the
@@ -347,7 +348,7 @@ fun EntryCard(
         entry.note.likelyTruncatedAt(NOTE_PREVIEW_FIT) ||
         preview.any { field ->
             entry.fieldValues[field.id]?.let { fv ->
-                "${field.name} ${fieldDisplayValue(field, fv)}".likelyTruncatedAt(FIELD_PREVIEW_FIT)
+                "${field.name} ${display(field, fv)}".likelyTruncatedAt(FIELD_PREVIEW_FIT)
             } == true
         }
 
@@ -397,7 +398,7 @@ fun EntryCard(
                         ) {
                             preview.forEach { field ->
                                 entry.fieldValues[field.id]?.let { fv ->
-                                    FieldPreviewLine(field.name, fieldDisplayValue(field, fv))
+                                    FieldPreviewLine(field.name, display(field, fv))
                                 }
                             }
                             if (entry.note.isNotBlank()) {
@@ -468,7 +469,7 @@ fun EntryCard(
                 Column(modifier = Modifier.padding(top = Spacing.sm)) {
                     orderedFields.forEach { field ->
                         entry.fieldValues[field.id]?.let { fv ->
-                            FieldValueRow(field.name, fieldDisplayValue(field, fv))
+                            FieldValueRow(field.name, display(field, fv), field.isComputed)
                         }
                     }
                     if (entry.note.isNotBlank()) {
@@ -539,21 +540,27 @@ private fun FieldPreviewLine(fieldName: String, value: String) {
     )
 }
 
-/** Expanded view: labeled row per field, values free to wrap. */
+/** Expanded view: labeled row per field, values free to wrap. A computed field is marked. */
 @Composable
-private fun FieldValueRow(fieldName: String, value: String) {
+private fun FieldValueRow(fieldName: String, value: String, isComputed: Boolean) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 1.dp),
         horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
     ) {
-        Text(
-            fieldName,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
             modifier = Modifier.widthIn(min = 80.dp)
-        )
+        ) {
+            Text(
+                fieldName,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            if (isComputed) ComputedMark(MaterialTheme.typography.bodySmall)
+        }
         Text(
             value,
             style = MaterialTheme.typography.bodySmall,

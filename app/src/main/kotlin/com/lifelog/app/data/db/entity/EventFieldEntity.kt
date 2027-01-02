@@ -23,5 +23,7 @@ data class EventFieldEntity(
     val optionsJson: String = "[]",
     val unit: String = "",
     val isRequired: Boolean = false,
-    val sortOrder: Int = 0
+    val sortOrder: Int = 0,
+    /** The field's formula as stored text, null for a field the user fills in. */
+    val computedSpecJson: String? = null
 )

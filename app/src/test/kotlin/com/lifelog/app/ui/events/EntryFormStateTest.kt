@@ -104,6 +104,76 @@ class EntryFormStateTest {
         assertTrue(state.missingRequiredFieldIds().isEmpty())
     }
 
+    // Computed fields
+
+    private val port1 = EventField(id = 11L, name = "PORT1", type = FieldType.NUMERIC)
+    private val port2 = EventField(id = 12L, name = "PORT2", type = FieldType.NUMERIC)
+    private val spread = EventField(
+        id = 13L, name = "Spread", type = FieldType.NUMERIC, isRequired = true,
+        computedSpecJson = """{"version":1,"source":"{11} - {12}"}"""
+    )
+    private val portfolio = EventType(id = 7L, name = "Portfolio", fields = listOf(port1, spread, port2))
+
+    @Test
+    fun `computed values follow the inputs`() {
+        val first = EntryFormState().withEventType(portfolio).withFieldValue(11L, FieldValue.Numeric(5.0))
+        assertNull(first.shownValue(spread))
+
+        val both = first.withFieldValue(12L, FieldValue.Numeric(2.0))
+        assertEquals(FieldValue.Numeric(3.0), both.shownValue(spread))
+        assertEquals(FieldValue.Numeric(1.0), both.withFieldValue(12L, FieldValue.Numeric(4.0)).shownValue(spread))
+
+        assertNull(both.withFieldValue(11L, null).shownValue(spread))
+    }
+
+    @Test
+    fun `computed values are there as soon as an entry is loaded, and follow its event`() {
+        val loaded = EntryFormState(
+            fieldValues = mapOf(11L to FieldValue.Numeric(5.0), 12L to FieldValue.Numeric(2.0))
+        ).withEventType(portfolio)
+        assertEquals(FieldValue.Numeric(3.0), loaded.shownValue(spread))
+
+        val sum = spread.copy(computedSpecJson = """{"version":1,"source":"{11} + {12}"}""")
+        val changed = loaded.withEventType(portfolio.copy(fields = listOf(port1, sum, port2)))
+        assertEquals(FieldValue.Numeric(7.0), changed.shownValue(sum))
+    }
+
+    @Test
+    fun `a value stored under a computed field is not shown`() {
+        val stale = mapOf<Long, FieldValue>(13L to FieldValue.Numeric(99.0), 11L to FieldValue.Numeric(5.0))
+        val state = EntryFormState(fieldValues = stale).withEventType(portfolio)
+        assertNull(state.shownValue(spread))
+        assertEquals(
+            FieldValue.Numeric(3.0),
+            state.withFieldValue(12L, FieldValue.Numeric(2.0)).shownValue(spread)
+        )
+    }
+
+    @Test
+    fun `a broken formula has no value`() {
+        val broken = spread.copy(computedSpecJson = """{"version":1,"source":"{11} - {99}"}""")
+        val state = EntryFormState().withEventType(portfolio.copy(fields = listOf(port1, broken)))
+            .withFieldValue(11L, FieldValue.Numeric(5.0))
+        assertNull(state.shownValue(broken))
+    }
+
+    @Test
+    fun `a computed field is never missing and never saved`() {
+        val state = EntryFormState().withEventType(portfolio)
+        assertTrue(state.missingRequiredFieldIds().isEmpty())
+
+        val entry = state.withFieldValue(11L, FieldValue.Numeric(5.0))
+            .withFieldValue(12L, FieldValue.Numeric(2.0)).toEventEntry()!!
+        assertEquals(setOf(11L, 12L), entry.fieldValues.keys)
+    }
+
+    @Test
+    fun `a value coming in clears its required error`() {
+        val state = EntryFormState(fieldErrors = setOf(11L, 12L)).withEventType(portfolio)
+        assertEquals(setOf(12L), state.withFieldValue(11L, FieldValue.Numeric(5.0)).fieldErrors)
+        assertEquals(setOf(11L, 12L), state.withFieldValue(11L, null).fieldErrors)
+    }
+
     // withOptionSelected — how a just-added option lands in the field's value.
 
     @Test

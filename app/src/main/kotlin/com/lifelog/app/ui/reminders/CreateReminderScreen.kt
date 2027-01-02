@@ -167,12 +167,21 @@ fun CreateReminderScreen(
 
             // ── Linked event ─────────────────────────────────────────────────
             item {
-                PickerCard(
-                    icon = Icons.Rounded.Link,
-                    title = "Linked Event",
-                    value = state.eventTypeName ?: "All Events (Global)",
-                    onClick = { showEventPicker = true }
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    PickerCard(
+                        icon = Icons.Rounded.Link,
+                        title = "Linked Event",
+                        value = state.eventTypeName ?: "All Events (Global)",
+                        onClick = { showEventPicker = true }
+                    )
+                    if (state.eventTypeArchived) {
+                        Text(
+                            archivedReminderMessage(state.eventTypeName.orEmpty()),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
 
             // ── Delivery type ─────────────────────────────────────────────────

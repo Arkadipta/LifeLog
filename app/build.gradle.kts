@@ -57,6 +57,9 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+
+    // MigrationTestHelper reads the exported schemas from the test APK's assets.
+    sourceSets["androidTest"].assets.srcDir("$projectDir/schemas")
 }
 
 ksp {
@@ -109,7 +112,9 @@ dependencies {
     testImplementation(libs.junit4)
 
     // Instrumented tests: real device DB (FK cascades, DAO transactions), real
-    // AlarmManager PendingIntents, and on-device SQLite files for restore validation.
+    // AlarmManager PendingIntents, on-device SQLite files for restore validation, and
+    // schema migrations.
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.room.testing)
 }

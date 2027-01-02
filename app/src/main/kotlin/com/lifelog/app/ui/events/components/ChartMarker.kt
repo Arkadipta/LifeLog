@@ -11,7 +11,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.lifelog.app.domain.ChartTickGenerator
+import com.lifelog.app.domain.ChartCaptions
 import com.lifelog.app.domain.model.ChartData
 import com.patrykandpatrick.vico.compose.cartesian.marker.rememberDefaultCartesianMarker
 import com.patrykandpatrick.vico.compose.common.component.rememberLineComponent
@@ -25,15 +25,13 @@ import com.patrykandpatrick.vico.core.cartesian.marker.DefaultCartesianMarker
 import com.patrykandpatrick.vico.core.common.shape.CorneredShape
 import com.patrykandpatrick.vico.core.common.shape.MarkerCorneredShape
 import java.text.DecimalFormat
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Tap-to-inspect tooltip in the style of an M3 plain tooltip: bucket date on
- * the first line, exact per-series values (color-coded, with units) on the
- * second, plus a guideline through the touched bucket.
+ * Tap-to-inspect tooltip in the style of an M3 plain tooltip: what the bucket
+ * covers and how many entries it combined on the first line, exact per-series
+ * values (color-coded, with units) on the second, plus a guideline through the
+ * touched bucket.
  */
 @Composable
 internal fun rememberChartMarker(
@@ -44,7 +42,8 @@ internal fun rememberChartMarker(
         color = MaterialTheme.colorScheme.inverseOnSurface,
         textSize = 11.sp,
         textAlignment = Layout.Alignment.ALIGN_CENTER,
-        lineCount = 2,
+        // Two lines, plus one for a long date range that has to wrap.
+        lineCount = 3,
         padding = dimensions(horizontal = 10.dp, vertical = 5.dp),
         background = rememberShapeComponent(
             color = MaterialTheme.colorScheme.inverseSurface,
@@ -78,14 +77,13 @@ private class ChartMarkerValueFormatter(
     private val seriesColorsArgb: List<Int>
 ) : CartesianMarkerValueFormatter {
 
-    private val dateFormat = SimpleDateFormat(
-        ChartTickGenerator.markerPattern(data.bucketTimestamps), Locale.getDefault()
-    )
     private val decimalFormat = DecimalFormat("#,##0.##;−#,##0.##")
 
     /** Set when every series shares one unit — appended once after the values. */
     private val sharedUnit = data.series.map { it.unit }.distinct().singleOrNull()
         ?.takeIf { it.isNotBlank() }
+
+    private val withYear = ChartCaptions.spansOverAYear(data.bucketEdges)
 
     override fun format(
         context: CartesianDrawingContext,
@@ -94,19 +92,26 @@ private class ChartMarkerValueFormatter(
         val builder = SpannableStringBuilder()
         val bucketIndex = targets.first().x.roundToInt()
 
-        data.bucketTimestamps.getOrNull(bucketIndex)?.let { timestamp ->
-            builder.append(dateFormat.format(Date(timestamp)))
-            builder.append("\n")
-        }
-
         val rows = data.series.mapIndexedNotNull { i, series ->
             val point = series.points.firstOrNull { it.bucketIndex == bucketIndex }
                 ?: return@mapIndexedNotNull null
-            Triple(point.value, seriesColorsArgb.getOrNull(i), series.unit)
+            Triple(point, seriesColorsArgb.getOrNull(i), series.unit)
         }
-        rows.forEachIndexed { i, (value, color, unit) ->
+
+        val start = data.bucketEdges.getOrNull(bucketIndex)
+        val end = data.bucketEdges.getOrNull(bucketIndex + 1)
+        if (start != null && end != null) {
+            builder.append(
+                ChartCaptions.bucketLabel(data.aggregation.unit, start, end, withYear = withYear)
+            )
+            ChartCaptions.entryCountLabel(rows.map { (point) -> point.entryCount })
+                ?.let { builder.append(" · $it") }
+            builder.append("\n")
+        }
+
+        rows.forEachIndexed { i, (point, color, unit) ->
             val suffix = if (sharedUnit == null && unit.isNotBlank()) " $unit" else ""
-            val text = decimalFormat.format(value) + suffix
+            val text = decimalFormat.format(point.value) + suffix
             if (color != null) {
                 builder.append(text, ForegroundColorSpan(color), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
             } else {

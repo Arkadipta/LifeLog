@@ -3,8 +3,13 @@ package com.lifelog.app.data.db
 import com.lifelog.app.data.db.entity.EventEntryEntity
 import com.lifelog.app.data.db.entity.EventTypeEntity
 import com.lifelog.app.domain.EventFilterUseCase
+import com.lifelog.app.domain.compute.ComputedFields
+import com.lifelog.app.domain.compute.ComputedSpec
+import com.lifelog.app.domain.compute.ComputedSpecCodec
+import com.lifelog.app.domain.model.EventField
 import com.lifelog.app.domain.model.EventFilterState
 import com.lifelog.app.domain.model.EventType
+import com.lifelog.app.domain.model.FieldType
 import com.lifelog.app.domain.model.FieldValue
 import com.lifelog.app.ui.events.entryListModel
 import org.junit.Assert.assertEquals
@@ -192,5 +197,48 @@ class EntryRowLazyDecodeTest {
         val b = entity(id = 1, valuesJson = """{"5":{"type":"numeric","value":13.0}}""").toRow(type)
 
         assertFalse(a == b)
+    }
+
+    // ── Computed fields ──────────────────────────────────────────────────────
+
+    /** An event with the Number field 5 and the computed field 6. */
+    private fun computed(formula: String) = ComputedFields.compile(
+        listOf(
+            EventField(id = 5, name = "Entered", type = FieldType.NUMERIC),
+            EventField(
+                id = 6, name = "Computed", type = FieldType.NUMERIC,
+                computedSpecJson = ComputedSpecCodec.encode(ComputedSpec(version = 1, source = formula))
+            )
+        )
+    )
+
+    @Test
+    fun `a formula is evaluated on the first read, not when the row is mapped`() {
+        val rows = listOf(entity(id = 1), entity(id = 2)).map { it.toRow(null, computed("{5} * 2")) }
+        assertTrue("mapping must not decode", rows.none { it.isDecodedForTest() })
+
+        assertEquals(
+            mapOf(5L to FieldValue.Numeric(12.0), 6L to FieldValue.Numeric(24.0)),
+            rows[0].fieldValues
+        )
+        assertFalse(rows[1].isDecodedForTest())
+    }
+
+    @Test
+    fun `a value stored under a computed field is not shown`() {
+        val stale = """{"6":{"type":"numeric","value":99.0}}"""
+        val row = entity(id = 1, valuesJson = stale).toRow(null, computed("{5} * 2"))
+        assertEquals(emptyMap<Long, FieldValue>(), row.fieldValues)
+    }
+
+    @Test
+    fun `rows differing only in the formula are not equal`() {
+        val a = entity(id = 1).toRow(null, computed("{5} * 2"))
+        val sameFormula = entity(id = 1).toRow(null, computed("{5} * 2"))
+
+        assertEquals(a, sameFormula)
+        assertEquals(a.hashCode(), sameFormula.hashCode())
+        assertFalse(a == entity(id = 1).toRow(null, computed("{5} * 3")))
+        assertFalse(a == entity(id = 1).toRow(null))
     }
 }

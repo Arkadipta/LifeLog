@@ -9,10 +9,16 @@ import com.lifelog.app.data.db.dao.EventEntryDao
 import com.lifelog.app.data.db.dao.EventFieldDao
 import com.lifelog.app.data.db.dao.EventTypeDao
 import com.lifelog.app.data.db.entity.EventFieldEntity
+import com.lifelog.app.data.db.entity.EventTypeEntity
+import com.lifelog.app.domain.compute.ComputedFields
+import com.lifelog.app.domain.compute.ComputedSpecCodec
+import com.lifelog.app.domain.compute.FormulaText
+import com.lifelog.app.domain.compute.SpecState
 import com.lifelog.app.domain.model.EntryRow
 import com.lifelog.app.domain.model.EventEntry
 import com.lifelog.app.domain.model.EventField
 import com.lifelog.app.domain.model.EventType
+import com.lifelog.app.domain.model.isComputed
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -31,8 +37,8 @@ class EventRepository @Inject constructor(
 ) {
 
     /**
-     * The event list, live. Four whole-table reads combined and joined in memory —
-     * deliberately not one field query per event type inside the transform, which
+     * The active events, live: archived ones are left out. Four whole-table reads
+     * combined and joined in memory — deliberately not one field query per event type inside the transform, which
      * is what this used to do: that ran N queries on every emission of any of the
      * other flows, on a path six screens/widgets subscribe to (twice each on the
      * Events and Timeline screens).
@@ -43,9 +49,20 @@ class EventRepository @Inject constructor(
      * observed table, so the list kept serving stale fields until an unrelated
      * write woke it.
      */
-    fun observeAllEventTypes(): Flow<List<EventType>> =
+    fun observeActiveEventTypes(): Flow<List<EventType>> =
+        observeWithDetails(eventTypeDao.observeActive())
+
+    /** The archived events, most recently archived first. */
+    fun observeArchivedEventTypes(): Flow<List<EventType>> =
+        observeWithDetails(eventTypeDao.observeArchived())
+
+    fun observeArchivedEventCount(): Flow<Int> =
+        eventTypeDao.observeArchivedCount().distinctUntilChanged()
+
+    /** Joins fields, entry counts and latest entry times onto the events of [eventTypes]. */
+    private fun observeWithDetails(eventTypes: Flow<List<EventTypeEntity>>): Flow<List<EventType>> =
         combine(
-            eventTypeDao.observeAll(),
+            eventTypes,
             // Observed (not a one-shot getEntryCount) so adding/importing/deleting an
             // entry re-emits the list with a fresh count without an event-type edit.
             eventTypeDao.observeEntryCounts(),
@@ -93,25 +110,58 @@ class EventRepository @Inject constructor(
      * replaced (delete-all then re-insert), so the whole operation runs inside a
      * single Room transaction — an interrupted save can never leave the event
      * with a partially-updated or missing set of field definitions.
+     *
+     * Editing an existing event is a targeted write: it never touches columns the
+     * editor does not own, such as `createdAt`, whatever [eventType] holds for them.
+     *
+     * A new field has id 0, or a negative id by which formulas in [eventType] can refer to it.
+     * It is stored under a generated id, and so are the references to it.
      */
     suspend fun saveEventType(eventType: EventType): Long = db.withTransaction {
         val id = if (eventType.id == 0L) {
             eventTypeDao.insert(eventType.toEntity())
         } else {
-            eventTypeDao.update(eventType.copy(updatedAt = System.currentTimeMillis()).toEntity())
+            eventTypeDao.updateDetails(
+                id = eventType.id,
+                name = eventType.name,
+                description = eventType.description,
+                category = eventType.category,
+                colorArgb = eventType.colorArgb,
+                iconName = eventType.iconName,
+                updatedAt = System.currentTimeMillis()
+            )
             eventType.id
         }
         eventFieldDao.deleteAllForEventType(id)
-        eventFieldDao.insertAll(
-            eventType.fields.mapIndexed { index, field ->
-                field.copy(eventTypeId = id, sortOrder = index).toEntity()
-            }
-        )
+        val fields = eventType.fields.mapIndexed { index, field ->
+            field.copy(id = maxOf(field.id, 0L), eventTypeId = id, sortOrder = index).toEntity()
+        }
+        val rowIds = eventFieldDao.insertAll(fields)
+        val newIds = eventType.fields.zip(rowIds) { field, rowId -> field.id to rowId }
+            .filter { (temporaryId, _) -> temporaryId < 0 }
+            .toMap()
+        if (newIds.isNotEmpty()) {
+            fields.zip(rowIds) { field, rowId -> field.copy(id = rowId) }
+                .mapNotNull { it.withFormulaIds(newIds) }
+                .forEach { eventFieldDao.update(it) }
+        }
         id
     }
 
     suspend fun deleteEventType(id: Long) {
         eventTypeDao.deleteById(id)
+    }
+
+    /**
+     * Hides the event and its entries from every list until [unarchiveEventType].
+     * Only the event's row changes; its entries, fields and charts stay as they are.
+     */
+    suspend fun archiveEventType(id: Long) {
+        eventTypeDao.setArchivedAt(id, System.currentTimeMillis())
+    }
+
+    suspend fun unarchiveEventType(id: Long) {
+        eventTypeDao.setArchivedAt(id, null)
     }
 
     /**
@@ -132,52 +182,77 @@ class EventRepository @Inject constructor(
 
     /**
      * One event type's entries, decoded, newest first — the event detail screen's
-     * list and its charts.
+     * list and its charts. Computed fields are evaluated over the whole event.
      *
-     * Both inputs are [distinctUntilChanged] for the same reason as
+     * The inputs are [distinctUntilChanged] for the same reason as
      * [observeEventType]: Room re-runs and re-emits a query whenever *any* row of
      * a table it reads changes, so logging an entry under a different event type
      * used to re-decode this one's whole history (two JSON parses a row) and
-     * re-process every chart on the screen with byte-identical input.
+     * re-process every chart on the screen with byte-identical input. For the
+     * fields that is decided after compiling them, so that only an edit which can
+     * change a computed value gets through, not a rename or a new option.
      */
     fun observeEntriesForEventType(eventTypeId: Long): Flow<List<EventEntry>> {
         val entityFlow = eventTypeDao.observeById(eventTypeId).distinctUntilChanged()
         val entriesFlow = eventEntryDao.observeByEventType(eventTypeId).distinctUntilChanged()
-        return combine(entityFlow, entriesFlow) { entity, entries ->
-            entries.map { it.toDomain(entity) }
+        val computedFlow = eventFieldDao.observeByEventType(eventTypeId)
+            .map { it.compileComputed() }
+            .distinctUntilChanged()
+        return combine(entityFlow, entriesFlow, computedFlow) { entity, entries, computed ->
+            entries.map { it.toDomain(entity) }.withComputedColumns(computed)
         }
     }
 
     /**
-     * Every entry, newest first, as list rows with values still encoded — the
-     * Timeline's source. Two whole-table flows joined with [combine] rather than
-     * the entries flow flat-mapping the types flow: flat-mapping tore down and
+     * Every entry of every active event, newest first, as list rows with values
+     * still encoded — the Timeline's source. Whole-table flows joined with
+     * [combine] rather than the entries flow flat-mapping the types flow: flat-mapping tore down and
      * re-subscribed the type query (and re-ran it) on every single entry write,
      * and cancelled an in-flight type emission whenever the two raced. Same shape
-     * P1 applied to [observeAllEventTypes].
+     * P1 applied to [observeActiveEventTypes].
+     *
+     * The entries query alone decides what is listed. The types flow only supplies
+     * names and colours, so it includes archived events: the two flows update one
+     * after the other when an event is archived, and in between its rows would
+     * otherwise be drawn without a name.
      *
      * Rows are mapped with [toRow], so an emission costs one pass of field copies
-     * and no JSON parsing at all; the values of a row are decoded only if a card
-     * for it is actually drawn. Mapping the whole table eagerly here was the
-     * Timeline's dominant cost — it ran on the collector's thread, which for a
-     * `stateIn(viewModelScope, …)` collector is the main thread.
+     * and no parsing of entry values at all; the values of a row are decoded, and its
+     * event's formulas evaluated, only if a card for it is actually drawn. Mapping
+     * the whole table eagerly here was the Timeline's dominant cost — it ran on the
+     * collector's thread, which for a `stateIn(viewModelScope, …)` collector is the
+     * main thread.
      */
-    fun observeAllEntryRows(): Flow<List<EntryRow>> =
-        combine(eventEntryDao.observeAll(), eventTypeDao.observeAll()) { entries, types ->
+    fun observeActiveEntryRows(): Flow<List<EntryRow>> =
+        combine(
+            eventEntryDao.observeForActiveEvents(),
+            eventTypeDao.observeAllIncludingArchived(),
+            eventFieldDao.observeAll().map { it.compileComputedByEventType() }.distinctUntilChanged()
+        ) { entries, types, computedByType ->
             val typeMap = types.associateBy { it.id }
-            entries.map { it.toRow(typeMap[it.eventTypeId]) }
+            entries.map { it.toRow(typeMap[it.eventTypeId], computedByType[it.eventTypeId]) }
         }
 
+    /**
+     * One entry, for editing. Unlike every other read here it has the stored values
+     * only, without those of computed fields: they are not the user's to edit.
+     */
     suspend fun getEntry(id: Long): EventEntry? {
         val entity = eventEntryDao.getById(id) ?: return null
         return entity.toDomain(eventTypeDao.getById(entity.eventTypeId))
     }
 
+    /** Values [entry] holds for computed fields are left out: those are never stored. */
     suspend fun saveEntry(entry: EventEntry): Long {
+        val computedIds = eventFieldDao.getByEventType(entry.eventTypeId)
+            .map { it.toDomain() }
+            .filter { it.isComputed }
+            .map { it.id }
+        val entered = entry.copy(fieldValues = entry.fieldValues - computedIds.toSet())
         return if (entry.id == 0L) {
-            eventEntryDao.insert(entry.toEntity())
+            eventEntryDao.insert(entered.toEntity())
         } else {
-            eventEntryDao.update(entry.copy(updatedAt = System.currentTimeMillis()).toEntity())
+            eventEntryDao.update(entered.copy(updatedAt = System.currentTimeMillis()).toEntity())
             entry.id
         }
     }
@@ -190,15 +265,19 @@ class EventRepository @Inject constructor(
         val entities = eventEntryDao.getRecent(limit)
         val typeIds = entities.map { it.eventTypeId }.distinct()
         val types = typeIds.mapNotNull { eventTypeDao.getById(it) }.associateBy { it.id }
-        return entities.map { it.toDomain(types[it.eventTypeId]) }
+        val computedByType = eventFieldDao.getAll().compileComputedByEventType()
+        return entities.map {
+            it.toDomain(types[it.eventTypeId]).withComputedRow(computedByType[it.eventTypeId])
+        }
     }
 
-    suspend fun getAllEventTypesForExport(): List<EventType> {
-        // Same whole-table shape as observeAllEventTypes: three reads for the
+    /** The events the ZIP-of-CSV export writes: active ones only. */
+    suspend fun getActiveEventTypesForExport(): List<EventType> {
+        // Same whole-table shape as observeActiveEventTypes: three reads for the
         // export, not the two-per-type (fields + count) this used to issue.
         val fieldsByType = eventFieldDao.getAll().groupByEventType()
         val countByType = eventTypeDao.getEntryCounts().associate { it.eventTypeId to it.count }
-        return eventTypeDao.getAll().map { entity ->
+        return eventTypeDao.getAllActive().map { entity ->
             entity.toDomain(
                 fields = fieldsByType[entity.id].orEmpty(),
                 entryCount = countByType[entity.id] ?: 0
@@ -208,21 +287,29 @@ class EventRepository @Inject constructor(
 
     suspend fun getAllEntriesForEventType(eventTypeId: Long): List<EventEntry> {
         val type = eventTypeDao.getById(eventTypeId)
-        return eventEntryDao.getAllForExport(eventTypeId).map { it.toDomain(type) }
+        val computed = eventFieldDao.getByEventType(eventTypeId).compileComputed()
+        return eventEntryDao.getAllForExport(eventTypeId)
+            .map { it.toDomain(type) }
+            .withComputedColumns(computed)
     }
 
     suspend fun getRecentEntriesByEventType(eventTypeId: Long, limit: Int = 10): List<EventEntry> {
-        val entities = eventEntryDao.getRecentByEventType(eventTypeId, limit)
         val type = eventTypeDao.getById(eventTypeId)
-        return entities.map { it.toDomain(type) }
+        if (type?.archivedAt != null) return emptyList()
+        val computed = eventFieldDao.getByEventType(eventTypeId).compileComputed()
+        val entities = eventEntryDao.getRecentByEventType(eventTypeId, limit)
+        return entities.map { it.toDomain(type).withComputedRow(computed) }
     }
 
     suspend fun getRecentEntriesByCategory(category: String, limit: Int = 10): List<EventEntry> {
-        val matchingTypes = eventTypeDao.getAll().filter { it.category == category }
+        val matchingTypes = eventTypeDao.getAllActive().filter { it.category == category }
         if (matchingTypes.isEmpty()) return emptyList()
         val typeIds = matchingTypes.map { it.id }
         val typeMap = matchingTypes.associateBy { it.id }
-        return eventEntryDao.getRecentByEventTypes(typeIds, limit).map { it.toDomain(typeMap[it.eventTypeId]) }
+        val computedByType = eventFieldDao.getAll().compileComputedByEventType()
+        return eventEntryDao.getRecentByEventTypes(typeIds, limit).map {
+            it.toDomain(typeMap[it.eventTypeId]).withComputedRow(computedByType[it.eventTypeId])
+        }
     }
 
     /**
@@ -241,8 +328,9 @@ class EventRepository @Inject constructor(
         return eventTypeIds.distinct().associateWith { fieldsByType[it].orEmpty() }
     }
 
-    suspend fun getAllCategories(): List<String> =
-        eventTypeDao.getAll()
+    /** Tags in use by at least one active event. */
+    suspend fun getActiveCategories(): List<String> =
+        eventTypeDao.getAllActive()
             .mapNotNull { it.category.takeIf { c -> c.isNotBlank() } }
             .distinct()
             .sorted()
@@ -259,3 +347,37 @@ class EventRepository @Inject constructor(
  */
 private fun List<EventFieldEntity>.groupByEventType(): Map<Long, List<EventField>> =
     groupBy { it.eventTypeId }.mapValues { (_, rows) -> rows.map { it.toDomain() } }
+
+/**
+ * This field with the references in its formula replaced as [newIds] says, or null if that
+ * changes nothing. A formula this version cannot read has no references it knows of.
+ */
+private fun EventFieldEntity.withFormulaIds(newIds: Map<Long, Long>): EventFieldEntity? {
+    val spec = (computedSpecJson?.let(ComputedSpecCodec::decode) as? SpecState.Readable)?.spec ?: return null
+    val source = FormulaText.remapIds(spec.source, newIds)
+    if (source == spec.source) return null
+    return copy(computedSpecJson = ComputedSpecCodec.encode(spec.copy(source = source)))
+}
+
+/** The computed fields of the one event these rows belong to, or null if it has none. */
+private fun List<EventFieldEntity>.compileComputed(): ComputedFields? =
+    if (none { it.computedSpecJson != null }) null
+    else ComputedFields.compile(map { it.toDomain() }).takeUnless { it.isEmpty }
+
+/** [compileComputed] for a whole-table field read. Events without computed fields are left out. */
+private fun List<EventFieldEntity>.compileComputedByEventType(): Map<Long, ComputedFields> =
+    groupBy { it.eventTypeId }
+        .mapNotNull { (eventTypeId, fields) -> fields.compileComputed()?.let { eventTypeId to it } }
+        .toMap()
+
+/** Evaluates [computed] with all of an event's entries in hand. */
+private fun List<EventEntry>.withComputedColumns(computed: ComputedFields?): List<EventEntry> {
+    if (computed == null) return this
+    val results = computed.evaluateTable(this)
+    return map { it.copy(fieldValues = computed.merge(it.fieldValues, results[it.id].orEmpty())) }
+}
+
+/** Evaluates [computed] for an entry on its own. */
+private fun EventEntry.withComputedRow(computed: ComputedFields?): EventEntry =
+    if (computed == null) this
+    else copy(fieldValues = computed.merge(fieldValues, computed.evaluateRow(fieldValues)))

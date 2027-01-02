@@ -35,8 +35,10 @@ object ChartTickGenerator {
         locale: Locale = Locale.getDefault()
     ): List<Tick> {
         if (bucketTimestamps.isEmpty() || maxTicks < 1) return emptyList()
-        val indices = tickIndices(bucketTimestamps.size, maxTicks)
-        var pattern = initialPattern(bucketTimestamps, locale)
+        val dayStarts = dayStartsOfHourlyDays(bucketTimestamps, locale)
+        val indices = dayStarts?.let { days -> tickIndices(days.size, maxTicks).map { days[it] } }
+            ?: tickIndices(bucketTimestamps.size, maxTicks)
+        var pattern = if (dayStarts != null) "EEE d" else initialPattern(bucketTimestamps, locale)
         while (true) {
             val format = SimpleDateFormat(pattern, locale)
             val labels = indices.map { format.format(Date(bucketTimestamps[it])) }
@@ -49,19 +51,21 @@ object ChartTickGenerator {
     }
 
     /**
-     * Date pattern for the tap-to-inspect marker: precise enough to identify
-     * one bucket among its neighbors, so it follows the bucket resolution.
+     * Index of each day's first bucket when hourly buckets run over several days,
+     * where evenly stepped ticks would land on arbitrary hours and need labels
+     * too long for the axis. Null for any other grid.
      */
-    fun markerPattern(bucketTimestamps: List<Long>): String {
-        val minGap = bucketTimestamps.zipWithNext().minOfOrNull { (a, b) -> b - a }
-            ?: return "MMM d"
-        return when {
-            minGap < 23 * MS_PER_HOUR -> "MMM d, HH:mm"
-            minGap < 2 * MS_PER_DAY -> "EEE, MMM d"
-            minGap < 21 * MS_PER_DAY -> "MMM d"
-            else -> "MMM yyyy"
+    private fun dayStartsOfHourlyDays(timestamps: List<Long>, locale: Locale): List<Int>? {
+        if (timestamps.last() - timestamps.first() <= 2 * MS_PER_DAY || !hasSubDayBuckets(timestamps)) {
+            return null
         }
+        val dayKey = SimpleDateFormat("yyyyDDD", locale)
+        val days = timestamps.map { dayKey.format(Date(it)) }
+        return days.indices.filter { it == 0 || days[it] != days[it - 1] }
     }
+
+    private fun hasSubDayBuckets(timestamps: List<Long>): Boolean =
+        timestamps.zipWithNext().any { (a, b) -> b - a < 23 * MS_PER_HOUR }
 
     /** Every bucket when few; otherwise evenly stepped starting at the first. */
     private fun tickIndices(bucketCount: Int, maxTicks: Int): List<Int> {
@@ -72,8 +76,7 @@ object ChartTickGenerator {
 
     private fun initialPattern(timestamps: List<Long>, locale: Locale): String {
         val span = timestamps.last() - timestamps.first()
-        val subDayBuckets = timestamps.zipWithNext().any { (a, b) -> b - a < 23 * MS_PER_HOUR }
-        if (subDayBuckets) {
+        if (hasSubDayBuckets(timestamps)) {
             val dayKey = SimpleDateFormat("yyyyDDD", locale)
             val sameDay = dayKey.format(Date(timestamps.first())) ==
                 dayKey.format(Date(timestamps.last()))

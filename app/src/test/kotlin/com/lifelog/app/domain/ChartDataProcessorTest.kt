@@ -1,6 +1,8 @@
 package com.lifelog.app.domain
 
+import com.lifelog.app.domain.model.AggregationInfo
 import com.lifelog.app.domain.model.AggregationStrategy
+import com.lifelog.app.domain.model.BucketUnit
 import com.lifelog.app.domain.model.ChartConfig
 import com.lifelog.app.domain.model.ChartData
 import com.lifelog.app.domain.model.ChartType
@@ -8,6 +10,7 @@ import com.lifelog.app.domain.model.EventEntry
 import com.lifelog.app.domain.model.EventField
 import com.lifelog.app.domain.model.FieldType
 import com.lifelog.app.domain.model.FieldValue
+import com.lifelog.app.domain.model.TimeRange
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -744,5 +747,378 @@ class ChartDataProcessorTest {
         val data = ChartDataProcessor.process(cfg, entries, fields, NOW) as ChartData.Pie
 
         assertEquals(setOf("Edge", "Lunch"), data.slices.map { it.label }.toSet())
+    }
+
+    // ── Aggregation disclosure (AGG-01) ───────────────────────────────────────
+
+    private fun aggregationFor(days: Int?, entries: List<EventEntry>) =
+        cartesian(ChartDataProcessor.process(config(days = days), entries, fields, NOW)).aggregation
+
+    @Test
+    fun `each fixed range reports its bucket unit`() {
+        val entries = listOf(entry(NOW, 70.0))
+        val expected = mapOf(
+            TimeRange.DAY to BucketUnit.HOUR,
+            TimeRange.WEEK to BucketUnit.DAY,
+            TimeRange.MONTH to BucketUnit.WEEK,
+            TimeRange.YEAR to BucketUnit.CALENDAR_MONTH
+        )
+        expected.forEach { (range, unit) ->
+            val info = aggregationFor(range.days, entries)
+            assertEquals("$range", unit, info.unit)
+            assertEquals("$range", unit, ChartDataProcessor.bucketUnitFor(range))
+            assertTrue(info.grouped)
+            assertEquals(AggregationStrategy.MEAN, info.strategy)
+        }
+        assertNull(ChartDataProcessor.bucketUnitFor(TimeRange.ALL))
+    }
+
+    @Test
+    fun `all range reports the unit of each span tier`() {
+        // Each tier at the longest span it still covers.
+        val tiers = listOf(
+            26 * HOUR to (BucketUnit.HOUR to HOUR),
+            20 * DAY to (BucketUnit.DAY to DAY),
+            140 * DAY to (BucketUnit.WEEK to 7 * DAY),
+            600 * DAY to (BucketUnit.DAYS_30 to 30 * DAY),
+            800 * DAY to (BucketUnit.EVEN to 40 * DAY)
+        )
+        tiers.forEach { (span, expected) ->
+            val info = aggregationFor(null, listOf(entry(NOW - span, 1.0), entry(NOW, 2.0)))
+            assertEquals("span $span", expected, info.unit to info.bucketMillis)
+        }
+    }
+
+    @Test
+    fun `a single instant history reports no unit and one bucket holding it`() {
+        val data = cartesian(
+            ChartDataProcessor.process(config(days = null), listOf(entry(NOW, 70.0)), fields, NOW)
+        )
+
+        assertNull(data.aggregation.unit)
+        assertNull(data.aggregation.bucketMillis)
+        assertEquals(1, data.aggregation.entryCount)
+        assertEquals(listOf(NOW), data.bucketTimestamps)
+        assertEquals(2, data.bucketEdges.size)
+        assertTrue(NOW >= data.bucketEdges[0] && NOW < data.bucketEdges[1])
+    }
+
+    @Test
+    fun `bucket edges bound the buckets the midpoints label`() {
+        listOf(1, 7, 30, 365, null).forEach { days ->
+            val entries = listOf(entry(NOW - 3 * DAY, 1.0), entry(NOW, 2.0))
+            val data = cartesian(ChartDataProcessor.process(config(days = days), entries, fields, NOW))
+
+            assertEquals(data.bucketTimestamps.size + 1, data.bucketEdges.size)
+            data.bucketTimestamps.forEachIndexed { i, mid ->
+                assertTrue(mid > data.bucketEdges[i] && mid < data.bucketEdges[i + 1])
+            }
+        }
+    }
+
+    @Test
+    fun `counts cover plotted entries per point and per chart`() {
+        val height = 3L
+        val twoFields = fields + EventField(id = height, name = "Height", type = FieldType.NUMERIC)
+        val both = entry(NOW - 2 * HOUR, 70.0).let {
+            it.copy(fieldValues = it.fieldValues + (height to FieldValue.Numeric(180.0)))
+        }
+        val entries = listOf(
+            both,
+            entry(NOW - HOUR, 72.0),
+            entry(NOW - 2 * DAY, 71.0),
+            entry(NOW - DAY),            // nothing plotted
+            entry(NOW + 5 * DAY, 99.0)   // past the last bucket, so not drawn
+        )
+        val data = cartesian(
+            ChartDataProcessor.process(
+                config(fieldIds = listOf(WEIGHT, height)), entries, twoFields, NOW
+            )
+        )
+
+        assertEquals(listOf(1, 2), data.series[0].points.map { it.entryCount })
+        assertEquals(listOf(1), data.series[1].points.map { it.entryCount })
+        assertEquals(3, data.aggregation.entryCount)
+        assertEquals(2, data.aggregation.pointCount)
+    }
+
+    @Test
+    fun `pie reports a total by its group field whatever strategy is stored`() {
+        val cfg = config(type = ChartType.PIE, days = null, groupBy = MEAL)
+            .copy(aggregation = AggregationStrategy.MAX)
+        val entries = listOf(
+            entry(NOW, 10.0, "Lunch"), entry(NOW - HOUR, 5.0, "Lunch"),
+            entry(NOW - DAY, 7.0, "Dinner"), entry(NOW - DAY, 7.0)
+        )
+        val data = ChartDataProcessor.process(cfg, entries, fields, NOW) as ChartData.Pie
+
+        assertEquals("Meal", data.groupFieldName)
+        assertEquals(
+            AggregationInfo(true, null, null, AggregationStrategy.SUM, entryCount = 3, pointCount = 2),
+            data.aggregation
+        )
+    }
+
+    @Test
+    fun `heatmap reports daily cells and whether its field is yes-no`() {
+        val cfg = heatmapConfig(agg = AggregationStrategy.MAX)
+        val entries = listOf(entry(NOW, 1.0), entry(NOW - HOUR, 2.0), entry(NOW - DAY, 3.0))
+        val data = heatmap(ChartDataProcessor.process(cfg, entries, fields, NOW))
+
+        assertEquals(false, data.isBoolean)
+        assertEquals(
+            AggregationInfo(
+                true, BucketUnit.DAY, DAY, AggregationStrategy.MAX, entryCount = 3, pointCount = 2
+            ),
+            data.aggregation
+        )
+    }
+
+    // ── Chosen bucket size (AGG-04) ───────────────────────────────────────────
+
+    /** Local midnight on the given date. */
+    private fun day(year: Int, month: Int, dayOfMonth: Int): Long = Calendar.getInstance().apply {
+        clear()
+        set(year, month, dayOfMonth)
+    }.timeInMillis
+
+    private fun plusDays(ms: Long, days: Int): Long = Calendar.getInstance().apply {
+        timeInMillis = ms
+        add(Calendar.DAY_OF_YEAR, days)
+    }.timeInMillis
+
+    private fun grouped(
+        unit: BucketUnit?,
+        days: Int?,
+        entries: List<EventEntry>,
+        type: ChartType = ChartType.LINE,
+        now: Long = NOW
+    ): ChartData.Cartesian {
+        val data = cartesian(
+            ChartDataProcessor.process(
+                config(type = type, days = days).copy(bucketUnit = unit), entries, fields, now
+            )
+        )
+        data.bucketEdges.zipWithNext { a, b -> assertTrue("edges must ascend", a < b) }
+        assertEquals(data.bucketEdges.size - 1, data.bucketTimestamps.size)
+        return data
+    }
+
+    /** The window's first instant for a fixed range, taken from the automatic grid. */
+    private fun automaticStart(days: Int, entries: List<EventEntry>, now: Long = NOW): Long =
+        grouped(null, days, entries, now = now).bucketEdges.first()
+
+    private val TOMORROW get() = plusDays(midnight(NOW), 1)
+
+    @Test
+    fun `bucket unit options follow the range and the chart type`() {
+        fun options(type: ChartType, range: TimeRange) =
+            ChartDataProcessor.bucketUnitOptions(type, range)
+
+        val all = listOf(BucketUnit.DAY, BucketUnit.WEEK, BucketUnit.CALENDAR_MONTH)
+        assertEquals(emptyList<BucketUnit>(), options(ChartType.LINE, TimeRange.DAY))
+        assertEquals(listOf(BucketUnit.HOUR), options(ChartType.LINE, TimeRange.WEEK))
+        assertEquals(listOf(BucketUnit.DAY), options(ChartType.LINE, TimeRange.MONTH))
+        assertEquals(
+            listOf(BucketUnit.DAY, BucketUnit.WEEK), options(ChartType.LINE, TimeRange.YEAR)
+        )
+        assertEquals(all, options(ChartType.LINE, TimeRange.ALL))
+
+        assertEquals(emptyList<BucketUnit>(), options(ChartType.BAR, TimeRange.DAY))
+        assertEquals(emptyList<BucketUnit>(), options(ChartType.BAR, TimeRange.WEEK))
+        assertEquals(listOf(BucketUnit.DAY), options(ChartType.BAR, TimeRange.MONTH))
+        assertEquals(listOf(BucketUnit.WEEK), options(ChartType.BAR, TimeRange.YEAR))
+        assertEquals(all, options(ChartType.BAR, TimeRange.ALL))
+
+        TimeRange.entries.forEach { range ->
+            assertEquals(emptyList<BucketUnit>(), options(ChartType.PIE, range))
+            assertEquals(emptyList<BucketUnit>(), options(ChartType.HEATMAP, range))
+        }
+    }
+
+    @Test
+    fun `month by day lays out twenty-nine local days over the same window`() {
+        val entries = listOf(entry(NOW - 3 * DAY, 1.0), entry(NOW, 2.0))
+        listOf(ChartType.LINE, ChartType.BAR).forEach { type ->
+            val data = grouped(BucketUnit.DAY, 30, entries, type)
+
+            assertEquals((-28..1).map { plusDays(midnight(NOW), it) }, data.bucketEdges)
+            assertEquals(automaticStart(30, entries), data.bucketEdges.first())
+            assertEquals(BucketUnit.DAY, data.aggregation.unit)
+            assertEquals(DAY, data.aggregation.bucketMillis)
+            assertEquals(listOf(25, 28), data.series.single().points.map { it.bucketIndex })
+        }
+    }
+
+    @Test
+    fun `week by hour tiles each of the seven days`() {
+        val entries = listOf(entry(NOW - 6 * DAY, 1.0), entry(NOW, 2.0))
+        val data = grouped(BucketUnit.HOUR, 7, entries)
+
+        assertEquals(automaticStart(7, entries), data.bucketEdges.first())
+        assertEquals(TOMORROW, data.bucketEdges.last())
+        // Every local midnight in the window is an edge.
+        assertTrue(data.bucketEdges.containsAll((-6..1).map { plusDays(midnight(NOW), it) }))
+        assertEquals(BucketUnit.HOUR, data.aggregation.unit)
+        assertEquals(2, data.aggregation.entryCount)
+    }
+
+    @Test
+    fun `year by day covers every day of the twelve months`() {
+        val entries = listOf(entry(NOW, 2.0))
+        val data = grouped(BucketUnit.DAY, 365, entries)
+
+        val start = day(2025, Calendar.JUNE, 1)
+        assertEquals(start, data.bucketEdges.first())
+        assertEquals(TOMORROW, data.bucketEdges.last())
+        assertEquals(354, data.bucketTimestamps.size) // Jun 1 2025 .. May 20 2026
+        assertEquals(data.bucketEdges.indices.map { plusDays(start, it) }, data.bucketEdges)
+    }
+
+    @Test
+    fun `year by week clips only the oldest block to the window`() {
+        val windowStart = day(2025, Calendar.JUNE, 1)
+        val entries = listOf(
+            entry(windowStart - 1, 99.0),
+            entry(windowStart, 1.0),
+            entry(NOW, 2.0)
+        )
+        listOf(ChartType.LINE, ChartType.BAR).forEach { type ->
+            val data = grouped(BucketUnit.WEEK, 365, entries, type)
+            val edges = data.bucketEdges
+
+            assertEquals(windowStart, edges.first())
+            assertEquals(TOMORROW, edges.last())
+            // 354 days = 50 whole weeks and 4 days.
+            assertEquals(51, data.bucketTimestamps.size)
+            assertEquals(plusDays(windowStart, 4), edges[1])
+            edges.drop(1).zipWithNext { a, b -> assertEquals(plusDays(a, 7), b) }
+            assertEquals(listOf(0, 50), data.series.single().points.map { it.bucketIndex })
+            assertEquals(1.0, data.series.single().points.first().value, 0.0)
+        }
+    }
+
+    @Test
+    fun `year by week needs no short block when the window is whole weeks`() {
+        // Jun 1 2025 .. May 23 2026 is 357 days, 51 weeks exactly.
+        val now = day(2026, Calendar.MAY, 23) + 12 * HOUR
+        val edges = grouped(BucketUnit.WEEK, 365, listOf(entry(now, 1.0)), now = now).bucketEdges
+
+        assertEquals(day(2025, Calendar.JUNE, 1), edges.first())
+        assertEquals(52, edges.size)
+        edges.zipWithNext { a, b -> assertEquals(plusDays(a, 7), b) }
+    }
+
+    @Test
+    fun `a chosen unit keeps a slid window on the latest entry`() {
+        val old = day(2025, Calendar.MARCH, 10) + 9 * HOUR
+        val data = grouped(BucketUnit.DAY, 30, listOf(entry(old, 1.0)))
+
+        assertEquals(old, data.anchoredEndMs)
+        assertEquals(day(2025, Calendar.MARCH, 11), data.bucketEdges.last())
+        assertEquals(29, data.bucketTimestamps.size)
+    }
+
+    @Test
+    fun `all range aligns a chosen unit to the calendar and drops nothing`() {
+        val oldest = day(2026, Calendar.JANUARY, 14) + 15 * HOUR
+        val newest = day(2026, Calendar.APRIL, 7) + 8 * HOUR
+        val entries = (0..40).map { entry(oldest + it * (newest - oldest) / 40, it.toDouble()) }
+        val end = day(2026, Calendar.APRIL, 8)
+
+        val expected = mapOf(
+            BucketUnit.DAY to (0..84).map { plusDays(day(2026, Calendar.JANUARY, 14), it) },
+            // Blocks counted back from Apr 8; the one holding Jan 14 is Jan 14..20.
+            BucketUnit.WEEK to (12 downTo 0).map { plusDays(end, -7 * it) },
+            BucketUnit.CALENDAR_MONTH to listOf(
+                Calendar.JANUARY, Calendar.FEBRUARY, Calendar.MARCH, Calendar.APRIL, Calendar.MAY
+            ).map { day(2026, it, 1) }
+        )
+        expected.forEach { (unit, edges) ->
+            val data = grouped(unit, null, entries)
+            assertEquals("$unit", edges, data.bucketEdges)
+            assertEquals("$unit", unit, data.aggregation.unit)
+            assertTrue(edges.first() <= oldest && edges.last() > newest)
+            assertEquals(entries.size, data.series.single().points.sumOf { it.entryCount })
+            assertEquals(entries.size, data.aggregation.entryCount)
+        }
+    }
+
+    @Test
+    fun `all range by week keeps its oldest block whole`() {
+        val oldest = NOW - 10 * DAY
+        val data = grouped(BucketUnit.WEEK, null, listOf(entry(oldest, 1.0), entry(NOW, 2.0)))
+
+        assertEquals(listOf(-13, -6, 1).map { plusDays(midnight(NOW), it) }, data.bucketEdges)
+    }
+
+    @Test
+    fun `all range over a single instant is one bucket of the chosen unit`() {
+        val expected = mapOf(
+            BucketUnit.DAY to listOf(midnight(NOW), TOMORROW),
+            BucketUnit.WEEK to listOf(plusDays(TOMORROW, -7), TOMORROW),
+            BucketUnit.CALENDAR_MONTH to
+                listOf(day(2026, Calendar.MAY, 1), day(2026, Calendar.JUNE, 1))
+        )
+        expected.forEach { (unit, edges) ->
+            val data = grouped(unit, null, listOf(entry(NOW, 70.0)))
+            assertEquals(edges, data.bucketEdges)
+            assertEquals(unit, data.aggregation.unit)
+        }
+    }
+
+    @Test
+    fun `a unit that needs too many buckets gives way to the next coarser one`() {
+        fun history(daysBack: Int) =
+            listOf(entry(plusDays(midnight(NOW), -daysBack), 1.0), entry(NOW, 2.0))
+
+        fun check(type: ChartType, asked: BucketUnit, daysBack: Int, used: BucketUnit?, buckets: Int) {
+            val data = grouped(asked, null, history(daysBack), type)
+            assertEquals("$type $asked $daysBack", used, data.aggregation.unit)
+            assertEquals("$type $asked $daysBack", buckets, data.bucketTimestamps.size)
+            assertEquals(2, data.aggregation.entryCount)
+        }
+        // Exactly at each ceiling, then one bucket past it.
+        check(ChartType.LINE, BucketUnit.DAY, 399, BucketUnit.DAY, 400)
+        check(ChartType.LINE, BucketUnit.DAY, 400, BucketUnit.WEEK, 58)
+        check(ChartType.LINE, BucketUnit.WEEK, 400 * 7 - 1, BucketUnit.WEEK, 400)
+        check(ChartType.LINE, BucketUnit.WEEK, 400 * 7, BucketUnit.CALENDAR_MONTH, 93)
+        check(ChartType.LINE, BucketUnit.DAY, 400 * 7, BucketUnit.CALENDAR_MONTH, 93)
+        check(ChartType.BAR, BucketUnit.DAY, 119, BucketUnit.DAY, 120)
+        check(ChartType.BAR, BucketUnit.DAY, 120, BucketUnit.WEEK, 18)
+        check(ChartType.BAR, BucketUnit.WEEK, 120 * 7, BucketUnit.CALENDAR_MONTH, 29)
+        // Past even monthly, the automatic grid takes over.
+        val decades = history(365 * 20)
+        assertEquals(
+            grouped(null, null, decades, ChartType.BAR),
+            grouped(BucketUnit.CALENDAR_MONTH, null, decades, ChartType.BAR)
+        )
+    }
+
+    @Test
+    fun `a unit the range or chart does not offer groups automatically`() {
+        val entries = listOf(entry(NOW - 3 * DAY, 1.0), entry(NOW - HOUR, 3.0), entry(NOW, 2.0))
+        listOf(ChartType.LINE, ChartType.BAR).forEach { type ->
+            TimeRange.entries.forEach { range ->
+                val offered = ChartDataProcessor.bucketUnitOptions(type, range)
+                val automatic = grouped(null, range.days, entries, type)
+                (BucketUnit.entries - offered.toSet()).forEach { unit ->
+                    assertEquals(
+                        "$type $range $unit", automatic, grouped(unit, range.days, entries, type)
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `heatmap and pie ignore a stored bucket unit`() {
+        val entries = listOf(entry(NOW - 3 * DAY, 1.0, "Lunch"), entry(NOW, 2.0, "Dinner"))
+        listOf(heatmapConfig(), config(type = ChartType.PIE, days = null, groupBy = MEAL)).forEach {
+            assertEquals(
+                ChartDataProcessor.process(it, entries, fields, NOW),
+                ChartDataProcessor.process(it.copy(bucketUnit = BucketUnit.WEEK), entries, fields, NOW)
+            )
+        }
     }
 }

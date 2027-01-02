@@ -3,6 +3,7 @@ package com.lifelog.app.data.db
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.lifelog.app.data.db.entity.CalendarSyncConfigEntity
 import com.lifelog.app.data.db.entity.ChartConfigEntity
 import com.lifelog.app.data.db.entity.EventEntryEntity
 import com.lifelog.app.data.db.entity.EventFieldEntity
@@ -21,10 +22,11 @@ import org.junit.runner.RunWith
 
 /**
  * Device-database facts M14 rests on. Deleting an event type CASCADE-deletes the
- * three child tables that declare a foreign key — but `reminders` deliberately has
+ * four child tables that declare a foreign key — but `reminders` deliberately has
  * none, so its rows survive still pointing at the dead id. That surviving row is
  * what [com.lifelog.app.data.db.dao.ReminderDao.detachFromEventType] exists to
- * clean up; the tests below pin both halves.
+ * clean up; the tests below pin both halves. `calendar_links` has none either: a
+ * link must outlive its event until the calendar event it points to is deleted.
  */
 @RunWith(AndroidJUnit4::class)
 class EventTypeDeleteDbTest {
@@ -65,6 +67,30 @@ class EventTypeDeleteDbTest {
         val orphan = db.reminderDao().getById(reminderId)
         assertEquals(typeId, orphan?.eventTypeId)
         assertEquals(true, orphan?.isActive)
+    }
+
+    @Test
+    fun deletingEventType_removesItsCalendarSettings_butKeepsItsLinks() = runBlocking {
+        val doomed = seedEventType("Doomed")
+        val other = seedEventType("Other")
+        for (typeId in listOf(doomed, other)) {
+            db.calendarSyncConfigDao().upsert(
+                CalendarSyncConfigEntity(
+                    eventTypeId = typeId, enabled = true, calendarId = 3,
+                    accountName = "me", accountType = "local", calendarName = "Log",
+                    titleFieldId = null, durationMinutes = 30, installId = "install"
+                )
+            )
+        }
+        val entryId = db.eventEntryDao().insert(EventEntryEntity(eventTypeId = doomed))
+        db.calendarLinkDao().markPending(entryId, doomed)
+        val link = db.calendarLinkDao().get(entryId)
+
+        db.eventTypeDao().deleteById(doomed)
+
+        assertEquals(listOf(other), db.calendarSyncConfigDao().getAll().map { it.eventTypeId })
+        assertNull(db.eventEntryDao().getById(entryId))
+        assertEquals(link, db.calendarLinkDao().get(entryId))
     }
 
     @Test

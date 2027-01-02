@@ -41,7 +41,9 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lifelog.app.domain.model.AggregationInfo
 import com.lifelog.app.domain.model.AggregationStrategy
+import com.lifelog.app.domain.model.BucketUnit
 import com.lifelog.app.domain.model.ChartData
 import com.lifelog.app.ui.theme.LifeLogTheme
 import com.lifelog.app.ui.theme.Sizing
@@ -380,8 +382,16 @@ private fun sampleHeatmap(diverging: Boolean): ChartData.Heatmap {
         maxValue = values.max(),
         diverging = diverging,
         daysWithData = values.size,
+        aggregation = AggregationInfo(
+            grouped = true,
+            unit = BucketUnit.DAY,
+            bucketMillis = day,
+            strategy = AggregationStrategy.SUM,
+            entryCount = weeks.flatMap { it.days }.sumOf { it?.entryCount ?: 0 },
+            pointCount = values.size
+        ),
+        isBoolean = false,
         unit = if (diverging) "P/L" else "cups",
-        fieldName = if (diverging) "Net P/L" else "Water",
-        aggregation = AggregationStrategy.SUM
+        fieldName = if (diverging) "Net P/L" else "Water"
     )
 }

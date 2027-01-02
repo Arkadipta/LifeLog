@@ -69,6 +69,7 @@ fun EntryFormSheet(
     onDismiss: () -> Unit,
     onViewHistory: ((eventTypeId: Long) -> Unit)? = null,
     onEventMissing: () -> Unit = onDismiss,
+    onEventArchived: () -> Unit = onDismiss,
     viewModel: EntryViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -89,6 +90,9 @@ fun EntryFormSheet(
     // whose save could never succeed.
     LaunchedEffect(state.eventTypeMissing) {
         if (state.eventTypeMissing) onEventMissing()
+    }
+    LaunchedEffect(state.eventTypeArchived) {
+        if (state.eventTypeArchived) onEventArchived()
     }
 
     var showDatePicker by remember { mutableStateOf(false) }
@@ -144,7 +148,7 @@ fun EntryFormSheet(
                 state.eventType?.fields?.forEach { field ->
                     FieldInput(
                         field = field,
-                        value = state.fieldValues[field.id],
+                        value = state.shownValue(field),
                         onValueChange = { value -> viewModel.setFieldValue(field.id, value) },
                         onAddOption = { option -> viewModel.addFieldOption(field.id, option) },
                         modifier = Modifier.fillMaxWidth(),

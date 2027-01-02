@@ -43,7 +43,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
+import com.lifelog.app.domain.ChartCaptions
+import com.lifelog.app.domain.ChartDataProcessor
 import com.lifelog.app.domain.model.AggregationStrategy
+import com.lifelog.app.domain.model.BucketUnit
 import com.lifelog.app.domain.model.ChartConfig
 import com.lifelog.app.domain.model.ChartType
 import com.lifelog.app.domain.model.EventField
@@ -98,6 +101,11 @@ fun ChartConfigSheet(
     var selectedAggregation by remember {
         mutableStateOf(editing?.aggregation ?: AggregationStrategy.MEAN)
     }
+    var selectedBucketUnit by remember { mutableStateOf(editing?.bucketUnit) }
+    // A range or type that does not offer the picked unit groups automatically,
+    // without forgetting the pick in case the user switches back.
+    val bucketUnitOptions = ChartDataProcessor.bucketUnitOptions(selectedType, selectedTimeRange)
+    val bucketUnit = selectedBucketUnit?.takeIf { it in bucketUnitOptions }
     var showUnits by remember { mutableStateOf(editing?.showUnits ?: true) }
 
     // fieldId whose color picker dialog is open; null = closed
@@ -183,7 +191,7 @@ fun ChartConfigSheet(
                     }
                 }
 
-                // Aggregation (line + bar only)
+                // Aggregation (pie slices are always totals)
                 if (selectedType != ChartType.PIE) {
                     Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                         SectionHeader("Aggregation")
@@ -201,6 +209,27 @@ fun ChartConfigSheet(
                                 )
                             }
                         }
+                        // Bucket size (a heatmap's is always a day)
+                        if (selectedType != ChartType.HEATMAP) {
+                            SectionHeader("Group by")
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+                            ) {
+                                (listOf(null) + bucketUnitOptions).forEach { unit ->
+                                    FilterChip(
+                                        selected = bucketUnit == unit,
+                                        onClick = { selectedBucketUnit = unit },
+                                        label = { Text(ChartCaptions.bucketUnitName(unit), maxLines = 1) }
+                                    )
+                                }
+                            }
+                        }
+                        AggregationExplanation(
+                            selectedType, selectedTimeRange, selectedAggregation, bucketUnit
+                        )
                     }
                 }
 
@@ -311,6 +340,7 @@ fun ChartConfigSheet(
                                     )
                                 }
                             }
+                            AggregationExplanation(selectedType, selectedTimeRange, selectedAggregation)
                         }
                     }
                 }
@@ -339,7 +369,8 @@ fun ChartConfigSheet(
                                 createdAt = editing?.createdAt ?: System.currentTimeMillis(),
                                 aggregation = if (selectedType == ChartType.PIE) AggregationStrategy.SUM
                                               else selectedAggregation,
-                                showUnits = showUnits
+                                showUnits = showUnits,
+                                bucketUnit = bucketUnit
                             )
                         )
                         onDismiss()
@@ -369,6 +400,21 @@ fun ChartConfigSheet(
             onDismiss = { colorPickerFieldId = null }
         )
     }
+}
+
+/** One sentence on what the current settings will do to the entries. */
+@Composable
+private fun AggregationExplanation(
+    type: ChartType,
+    range: TimeRange,
+    strategy: AggregationStrategy,
+    bucketUnit: BucketUnit? = null
+) {
+    Text(
+        ChartCaptions.editorExplanation(type, range, strategy, bucketUnit),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
 }
 
 /**

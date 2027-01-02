@@ -23,6 +23,7 @@ class OwningTabRouteTest {
 
     @Test fun `a screen outside every tab lights none`() {
         assertNull(owningTabRoute(Screen.Settings.route))
+        assertNull(owningTabRoute(Screen.ArchivedEvents.route))
         assertNull(owningTabRoute(null))
     }
 

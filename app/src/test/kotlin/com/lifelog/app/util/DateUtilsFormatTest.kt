@@ -39,6 +39,18 @@ class DateUtilsFormatTest {
     }
 
     @Test
+    fun shortDisplayDate_namesTheYearOnlyWhenItIsNotTheCurrentOne() {
+        // Midday in the device's own zone, so that no zone moves it to another day.
+        fun at(year: Int) = ZonedDateTime.of(year, 10, 3, 12, 0, 0, 0, ZoneId.systemDefault())
+            .toInstant().toEpochMilli()
+        val sameYear = displayFormatter("MMM d", Locale.getDefault())
+            .format(ZonedDateTime.of(2026, 10, 3, 12, 0, 0, 0, zone))
+
+        assertEquals(sameYear, at(2026).toShortDisplayDate(now = at(2026)))
+        assertEquals(at(2025).toDisplayDate(), at(2025).toShortDisplayDate(now = at(2026)))
+    }
+
+    @Test
     fun displayTime_matchesLegacyRendering() {
         assertEquals("9:14 AM", displayFormatter("h:mm a", Locale.US).format(morning))
     }

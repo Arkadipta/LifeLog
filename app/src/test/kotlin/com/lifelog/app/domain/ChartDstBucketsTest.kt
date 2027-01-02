@@ -1,5 +1,6 @@
 package com.lifelog.app.domain
 
+import com.lifelog.app.domain.model.BucketUnit
 import com.lifelog.app.domain.model.ChartConfig
 import com.lifelog.app.domain.model.ChartData
 import com.lifelog.app.domain.model.ChartType
@@ -211,5 +212,55 @@ class ChartDstBucketsTest {
         // One cell per day, each sitting on that day's local midnight.
         assertEquals(days.map { at(Calendar.MARCH, it, 0, 0) }, cells.map { it.dateMs }.sorted())
         assertEquals(listOf(1), cells.map { it.entryCount }.distinct())
+    }
+
+    // ── Chosen bucket size (AGG-04) ───────────────────────────────────────────
+
+    private fun grouped(unit: BucketUnit, days: Int?, entries: List<EventEntry>, anchor: Long) =
+        cartesian(
+            ChartDataProcessor.process(config(days = days).copy(bucketUnit = unit), entries, fields, anchor)
+        )
+
+    private fun hourOfDay(ms: Long): Int =
+        Calendar.getInstance(NY).apply { timeInMillis = ms }.get(Calendar.HOUR_OF_DAY)
+
+    @Test
+    fun `week by hour counts the hours a transition removes or repeats`() {
+        val spring = at(Calendar.MARCH, 14, 12) // back to Mar 8, 23 hours long
+        val fall = at(Calendar.NOVEMBER, 5, 12) // back over Nov 1, 25 hours long
+        val plain = at(Calendar.MARCH, 28, 12)
+        listOf(spring to 167, fall to 169, plain to 168).forEach { (anchor, hours) ->
+            val data = grouped(BucketUnit.HOUR, 7, listOf(entry(anchor, 1.0)), anchor)
+            assertEquals(hours, data.bucketTimestamps.size)
+            assertEquals(0, hourOfDay(data.bucketEdges.first()))
+            assertEquals(0, hourOfDay(data.bucketEdges.last()))
+        }
+    }
+
+    @Test
+    fun `chosen day and week edges stay on local midnight across transitions`() {
+        val anchor = at(Calendar.NOVEMBER, 20, 12) // the year reaches back over both
+        val entries = listOf(entry(at(Calendar.JANUARY, 10, 15), 1.0), entry(anchor, 2.0))
+        listOf(
+            BucketUnit.DAY to 30, BucketUnit.DAY to 365, BucketUnit.WEEK to 365,
+            BucketUnit.DAY to null, BucketUnit.WEEK to null, BucketUnit.CALENDAR_MONTH to null
+        ).forEach { (unit, days) ->
+            val edges = grouped(unit, days, entries, anchor).bucketEdges
+            assertEquals("$unit over $days", setOf(0), edges.map(::hourOfDay).toSet())
+        }
+    }
+
+    @Test
+    fun `days keep their own midnight when the last one has none`() {
+        // Cairo moves its clocks at midnight, so Apr 24 2026 begins at 01:00.
+        TimeZone.setDefault(TimeZone.getTimeZone("Africa/Cairo"))
+        val cal = Calendar.getInstance().apply { clear(); set(2026, Calendar.APRIL, 24, 12, 0) }
+        val anchor = cal.timeInMillis
+        val edges = grouped(BucketUnit.DAY, 30, listOf(entry(anchor, 1.0)), anchor).bucketEdges
+
+        val hours = edges.map { cal.timeInMillis = it; cal.get(Calendar.HOUR_OF_DAY) }
+        // The window itself opens an hour late there; every other day is whole.
+        assertEquals(List(27) { 0 } + 1 + 0, hours.drop(1))
+        assertEquals(29, edges.size - 1)
     }
 }
