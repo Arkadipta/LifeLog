@@ -440,6 +440,7 @@ The Timeline widget's dropped updates, seen during CF-04, are now ADH-03.
 | **P-11 / P-12** | Auto mode and the global threshold | **Accepted as specified, provided performance does not suffer; otherwise shelve.** AGG-02 therefore opens with a measured gate (R13). | AGG-02, AGG-03 |
 | **P-14** | User-selectable bucket size | **Build it.** AGG-04 is no longer optional. | AGG-04 |
 | **P-15** | ADH-01 — "editing an event resets its creation date" | **Fix it** (requested 2026-12-31). | ADH-01 |
+| **P-27** | How a displayed computed value rounds at an exact tie | **Half-even**, as CF-07 was built: `0.125` at two decimals shows `0.12`. It does not have to match the `round()` function (2027-01-02). | CF-07 |
 | **P-28** | Chart "Group by" on the *All* range: where the buckets start | **Calendar-aligned to the data**, from the start of the day / 7-day block / month containing the oldest entry (confirmed 2026-12-31). | AGG-04 |
 | — | Archiving individual entries | **Withdrawn.** ARC-04 and the `event_entries.archivedAt` column are removed. | ARC |
 
@@ -472,8 +473,8 @@ medium-severity problems. The owner's answers:
 | Remaining findings | "Revise the spec files based on the findings" — applied as the review recommended: link revisions and conditional recording (CAL-D11), per-link failure handling and retry on app open (CAL-D12), the same-phone duplicate caution (CAL-05), the input allow-list (CF-D13), `round` (CF-01), the window cost rule (CF-09/10), the *All*-range grid (AGG-04), the Auto inset (AGG-03), the repository rename (ARC-01). | as listed |
 | History-dependent computed fields on the Timeline and widget (P-26) | **Not needed** — "computed fields not showing up on the timeline / widget is not a big deal" (2026-11-17). **CF-11 is withdrawn**; its entry-form line moves to CF-08; R3 is retired. | CF-08, CF-11 |
 
-Of the two questions the review left open, P-28 was answered on 2026-12-31; P-27 is **not**
-answered and sits in the table below.
+Of the two questions the review left open, P-28 was answered on 2026-12-31 and P-27 on
+2027-01-02.
 P-29 is a new default introduced by the revision.
 
 ### Still on their defaults (not yet answered — the specs assume the default)
@@ -488,7 +489,6 @@ P-29 is a new default introduced by the revision.
 | **P-23** | Calendar sync: the default length of a new calendar event, before the user picks one. | 30 minutes; presets 5, 10, 15, 30 min, 1 h, 2 h, 6 h, 1 day; custom from 1 minute to 7 days. | CAL-05 |
 | **P-24** | Calendar sync: which fields may supply the title. | Entered Text, Number, Single-choice and Multi-select fields; not Yes/No, not computed. Falls back to the event's name when empty. | CAL-05 |
 | **P-25** | Calendar sync: four things proposed in the viability review and applied without a separate question — events are marked **Free**; each carries a hidden **stamp** naming LifeLog and the entry; history-dependent computed values are **left out** of descriptions; deleting a LifeLog event **deletes its calendar events**. | As stated. | CAL-02, CAL-03, CAL-04 |
-| **P-27** | How a displayed computed value rounds at an exact tie. | Half-even (`0.125` → `0.12` at two decimals), as CF-07 was written. Alternative: half-up, matching the `round()` function. *CF-07 was built on the default; changing it is one constant in `FieldValueFormat`.* | CF-07 |
 | **P-29** | A reminder linked to an archived event. | Cannot be switched on until the event is unarchived (list switch and editor both). Alternative: leave it switchable; it rings as a plain notification and its "Add entry" answers "This event is archived". | ARC-03 |
 | **P-30** | What the Timeline widget does when its entries do not all fit in one update. | Fewer rows, each with all its fields, then "Show more in app". Alternative: up to 50 rows with only the first few fields of each. | ADH-03 |
 

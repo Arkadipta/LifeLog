@@ -15,7 +15,7 @@ time windows) are in [CF-computed-fields-windows.md](CF-computed-fields-windows.
 written, not by a floating-point shortcut that got its own test case wrong. CF-02 / CF-04: a
 formula can read only the event's *current entered fields* of a usable type (CF-D13) — values left
 behind by a deleted or retyped field no longer leak into results. CF-06: a session-split
-note. CF-07: display rounding is listed as an open decision (P-27). **2026-11-17: CF-11 is
+note. CF-07: display rounding was listed as an open decision (P-27, since decided: half-even). **2026-11-17: CF-11 is
 withdrawn** (P-26) — history-dependent fields do not appear on the Timeline or in the widget.
 **2027-01-02: formulas can use Yes/No fields** (P-05, owner) — Yes is 1, No is 0, no answer is
 missing. Built right after CF-05; the sections of CF-02, CF-04, CF-05 and CF-06 say so in place.
@@ -1187,7 +1187,7 @@ form (same `EntryFormSheet`).
 - Event Detail's search is `List<EventEntry>.matching`. It matches the unit too, since that is
   shown; digits that are rounded away no longer match.
 - TalkBack reads the "ƒ" as "Computed".
-- P-27 was built on its default (half-even): `ROUNDING` in `FieldValueFormat`.
+- Ties round half-even (P-27): `ROUNDING` in `FieldValueFormat`.
 
 ### 5. Data model / persistence changes
 None.
@@ -1217,14 +1217,11 @@ language already in place (no new visual system).
 CF-04. (CF-06 is not required: a seeded formula is enough to verify.)
 
 ### 10. Open questions / product decisions
-**P-27 — how displayed values round at a tie** (on its default; asked in the 2026-11-16 review,
-not yet answered). The default above is half-even on the shortest decimal form
-(`0.125` at two decimals shows `0.12`), while the `round()` function rounds half away from
-zero (`round(0.125, 2) = 0.13`, CF-01). The two never disagree about a *stored* number —
-display rounding changes only what is shown — but a user comparing a `Decimals: 2` field with
-a `round(x, 2)` field will see different last digits at exact ties. The alternative is
-`HALF_UP` here as well: one `RoundingMode` constant in `FieldValueFormat`, and two rows of
-`FieldValueFormatTest`.
+None open. **P-27 — how displayed values round at a tie: half-even** (owner, 2027-01-02), on the
+shortest decimal form: `0.125` at two decimals shows `0.12`. The `round()` function rounds half
+away from zero (`round(0.125, 2) = 0.13`, CF-01), so a `Decimals: 2` field and a `round(x, 2)`
+field can show different last digits at an exact tie. That is accepted; display rounding never
+changes a value.
 
 ### 11. Acceptance criteria
 - [x] One formatter; `fieldDisplayValue` and `widgetFieldValue` are gone.
