@@ -3,16 +3,24 @@ package com.lifelog.app.ui.events
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lifelog.app.data.repository.EventRepository
+import com.lifelog.app.domain.compute.FormulaEdits
+import com.lifelog.app.domain.compute.FormulaError
+import com.lifelog.app.domain.compute.PreviewResult
+import com.lifelog.app.domain.compute.isFormulaInput
 import com.lifelog.app.domain.model.EventField
 import com.lifelog.app.domain.model.EventType
 import com.lifelog.app.domain.model.FieldType
 import com.lifelog.app.widget.WidgetUpdater
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 data class CreateEventUiState(
@@ -21,13 +29,26 @@ data class CreateEventUiState(
     val category: String = "",
     val colorArgb: Int = EventType.DEFAULT_COLOR,
     val iconName: String = "star",
+    /** Each has an id of its own, so that formulas can refer to it; see [nextFieldId]. */
     val fields: List<EventField> = emptyList(),
+    /** The temporary id of the next field to be added. Saving the event replaces it. */
+    val nextFieldId: Long = -1L,
     val isLoading: Boolean = false,
     val isSaved: Boolean = false,
     val nameError: String? = null,
     /** True while the field-type-change confirmation dialog should be shown. */
-    val showTypeChangeWarning: Boolean = false
+    val showTypeChangeWarning: Boolean = false,
+    /** Why the last edit or save was refused, until the user has seen it. */
+    val blocked: EditBlock? = null
 )
+
+/** An edit or a save that would leave the event with a formula that does not work. */
+sealed interface EditBlock {
+    /** The formulas of the fields [usedBy] need the field that was to be deleted or retyped. */
+    data class FieldInUse(val fieldName: String, val usedBy: List<String>) : EditBlock
+
+    data class BrokenFormula(val fieldName: String, val error: FormulaError) : EditBlock
+}
 
 /** Event metadata collected by [CreateEventScreen] in draft mode (CSV import). */
 data class EventDraft(
@@ -72,6 +93,14 @@ class CreateEventViewModel @Inject constructor(
     /** Guards one-time loading so a config change (e.g. rotation) doesn't clobber in-progress edits. */
     private var eventLoaded = false
 
+    /** The event being edited, or 0 for a new one. */
+    private var loadedEventId = 0L
+
+    /** The event's entries, read when a formula is first previewed. */
+    private val entries = viewModelScope.async(Dispatchers.Default, CoroutineStart.LAZY) {
+        if (loadedEventId == 0L) emptyList() else repository.getAllEntriesForEventType(loadedEventId)
+    }
+
     /** Pre-fill the draft form once with import-suggested metadata. */
     fun seedDraftOnce(config: EventDraftConfig) {
         if (draftSeeded) return
@@ -107,6 +136,7 @@ class CreateEventViewModel @Inject constructor(
     fun loadEvent(eventId: Long) {
         if (eventLoaded) return
         eventLoaded = true
+        loadedEventId = eventId
         viewModelScope.launch {
             _state.update { it.copy(isLoading = true) }
             val event = repository.getEventType(eventId)
@@ -137,16 +167,41 @@ class CreateEventViewModel @Inject constructor(
     fun setIcon(name: String) = _state.update { it.copy(iconName = name) }
 
     fun addField(field: EventField) = _state.update {
-        it.copy(fields = it.fields + field)
+        it.copy(fields = it.fields + field.copy(id = it.nextFieldId), nextFieldId = it.nextFieldId - 1)
     }
 
-    fun updateField(index: Int, field: EventField) = _state.update {
-        val updated = it.fields.toMutableList().also { list -> list[index] = field }
-        it.copy(fields = updated)
+    /** False if the edit was refused because a formula needs the field as it is. */
+    fun updateField(index: Int, field: EventField): Boolean {
+        val old = _state.value.fields[index]
+        if (old.type.isFormulaInput && !field.type.isFormulaInput && blockIfUsed(old)) return false
+        _state.update {
+            val updated = it.fields.toMutableList().also { list -> list[index] = field }
+            it.copy(fields = updated)
+        }
+        return true
     }
 
-    fun removeField(index: Int) = _state.update {
-        it.copy(fields = it.fields.filterIndexed { i, _ -> i != index })
+    fun removeField(index: Int) {
+        if (blockIfUsed(_state.value.fields[index])) return
+        _state.update {
+            it.copy(fields = it.fields.filterIndexed { i, _ -> i != index })
+        }
+    }
+
+    private fun blockIfUsed(field: EventField): Boolean {
+        val usedBy = FormulaEdits.dependentsOf(field.id, _state.value.fields)
+        if (usedBy.isEmpty()) return false
+        _state.update { it.copy(blocked = EditBlock.FieldInUse(field.name, usedBy.map { user -> user.name })) }
+        return true
+    }
+
+    fun dismissBlocked() = _state.update { it.copy(blocked = null) }
+
+    /** What the formula of [field], which may not have been added yet, gives for the newest entry. */
+    suspend fun preview(field: EventField): PreviewResult {
+        val fields = _state.value.fields.filter { it.id != field.id } + field
+        val entries = entries.await()
+        return withContext(Dispatchers.Default) { FormulaEdits.preview(field.id, fields, entries) }
     }
 
     fun moveFieldUp(index: Int) {
@@ -175,6 +230,12 @@ class CreateEventViewModel @Inject constructor(
         val name = _state.value.name.trim()
         if (name.isBlank()) {
             _state.update { it.copy(nameError = "Name is required") }
+            return
+        }
+        val fields = _state.value.fields
+        val broken = FormulaEdits.brokenFormulas(fields)
+        fields.firstOrNull { it.id in broken }?.let { field ->
+            _state.update { it.copy(blocked = EditBlock.BrokenFormula(field.name, broken.getValue(field.id))) }
             return
         }
         // Editing an existing event that already has entries, where a previously

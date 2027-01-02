@@ -126,6 +126,8 @@ Operators `+ - * / ^` use `Double` arithmetic; any non-finite result is missing.
 | `ComputedFields.kt` | CF-04 | compile an event's field list; `evaluateTable` / `evaluateRow` |
 | `FormulaText.kt` | CF-05 | names ↔ ids in formula text |
 | `ComputedFieldValidator.kt` | CF-05 | save-time validation, typed errors |
+| `FormulaSuggestions.kt` | CF-06 | what the suggestion strip offers, and what picking it does |
+| `FormulaEdits.kt` | CF-06 | who uses a field, which formulas are broken, checking a typed formula, preview |
 | `WindowKernels.kt` | CF-08 | the eight window aggregates |
 
 ### Vocabulary
@@ -1012,6 +1014,32 @@ and is unaffected.
   states ("needs attention", unreadable spec), the delete / retype guards and save blocking.
   One commit either way.
 
+**As built (2027-01-02)** — in one session; what the design above left open:
+- The pure helpers (`dependentsOf`, `brokenFormulas`, `check`, `preview`) are in a file this spec
+  did not name, `domain/compute/FormulaEdits.kt`.
+- `suggest` takes fields prepared by `FormulaSuggestions.fieldsFor(fieldId, allFields)`. Whether a
+  name can be written in brackets depends on all the event's fields, and the field being edited
+  and those that use it must not be offered (they would close a cycle).
+- The cap of 12 applies to matches for a half-typed name only. Where a value is expected, §3 asks
+  for every field, and there are already 13 functions.
+- `)` moves over a parenthesis that is already there when the formula is balanced. Picking a
+  function inserts both, so without this a formula could not be built by tapping alone. A `)`
+  typed on the keyboard is always inserted.
+- With the cursor inside a word or a bracketed name, the whole of it is replaced. Completing the
+  name of an existing call keeps its parentheses.
+- `state.formulaErrors` became `state.blocked` (`EditBlock`), one dialog for a refused edit and a
+  refused save. The field list works out which formulas are broken from the fields themselves, so
+  a card changes as soon as another edit breaks its formula.
+- The view model hands out temporary ids as `state.nextFieldId`, because the sheet needs the id
+  before the field is added (CF-05).
+- "Enter a formula." is not in the error colour: an empty formula is where everybody starts.
+- `BadDecimals` cannot be reached in the editor, which only offers valid choices. A restored
+  formula with 5 to 10 decimals gets an extra chip for its own value.
+- The strip is scrolled into view above the keyboard, except in windows under 480 dp high (a phone
+  on its side), where that would hide the text being typed.
+- The Functions list hides the keyboard while it is open; picking a function brings it back.
+- What is typed in the field sheet now survives rotation for every type of field.
+
 ### 5. Data model / persistence changes
 None beyond what CF-03/CF-05 provide.
 
@@ -1066,13 +1094,13 @@ CF-04 (preview and seeing results), CF-05 (validation, text codec, save path).
 None. P-01 is decided: plain text with `[Field]` references and a suggestion strip.
 
 ### 11. Acceptance criteria
-- [ ] The brief's computed field can be created from scratch on device, in one session — typed as written, or built from the suggestion strip.
-- [ ] The strip follows the cursor through its three states, never steals focus, and its logic is a pure, tested function.
-- [ ] Every CF-05 error is reachable and worded as specified.
-- [ ] Deleting or retyping a referenced field is blocked; renaming is not.
-- [ ] A saved field cannot be switched between entered and computed.
-- [ ] An unreadable spec survives an unrelated event edit.
-- [ ] `CreateEventScreen.kt` did not grow by more than the delegation wiring.
+- [x] The brief's computed field can be created from scratch on device, in one session — typed as written, or built from the suggestion strip.
+- [x] The strip follows the cursor through its three states, never steals focus, and its logic is a pure, tested function.
+- [x] Every CF-05 error is reachable and worded as specified (except `BadDecimals`, see *As built*).
+- [x] Deleting or retyping a referenced field is blocked; renaming is not.
+- [x] A saved field cannot be switched between entered and computed.
+- [x] An unreadable spec survives an unrelated event edit.
+- [x] `CreateEventScreen.kt` did not grow by more than the delegation wiring.
 
 ---
 
@@ -1109,6 +1137,9 @@ in the entry form — through one shared formatter.
 - Entry cards (collapsed preview and expanded rows) and the Timeline widget use the shared
   formatter. In the expanded card a computed field's name carries a small "ƒ".
 - Event Detail's search matches what is displayed.
+- The preview line of the formula editor (`PreviewResult.message` in
+  `ui/events/ComputedFieldEditor.kt`, CF-06), which prints the unrounded value until then and so
+  does not show the effect of the Decimals chips.
 - CSV export is unchanged (full precision).
 
 **Entry form**

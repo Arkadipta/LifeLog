@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -76,8 +77,12 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lifelog.app.domain.compute.FormulaCheck
+import com.lifelog.app.domain.compute.FormulaEdits
+import com.lifelog.app.domain.compute.PreviewResult
 import com.lifelog.app.domain.model.EventField
 import com.lifelog.app.domain.model.FieldType
+import com.lifelog.app.domain.model.isComputed
 import com.lifelog.app.ui.components.ColorDot
 import com.lifelog.app.ui.components.IconTile
 import com.lifelog.app.ui.components.LabelChip
@@ -126,6 +131,8 @@ fun CreateEventScreen(
     // rememberSaveable scoping does not reliably restore across Activity recreation.
     var showColorSheet by rememberSaveable { mutableStateOf(false) }
     var showIconSheet by rememberSaveable { mutableStateOf(false) }
+
+    val brokenFormulas = remember(state.fields) { FormulaEdits.brokenFormulas(state.fields) }
 
     Scaffold(
         topBar = {
@@ -257,6 +264,7 @@ fun CreateEventScreen(
                 itemsIndexed(state.fields) { index, field ->
                     FieldConfigCard(
                         field = field,
+                        formulaIsBroken = field.id in brokenFormulas,
                         index = index,
                         totalCount = state.fields.size,
                         onEdit = { editingFieldIndex = index },
@@ -273,6 +281,9 @@ fun CreateEventScreen(
 
     if (showAddFieldSheet) {
         AddFieldSheet(
+            fieldId = state.nextFieldId,
+            siblings = state.fields,
+            preview = viewModel::preview,
             onDismiss = { showAddFieldSheet = false },
             onAdd = { field ->
                 viewModel.addField(field)
@@ -285,14 +296,18 @@ fun CreateEventScreen(
         if (idx < state.fields.size) {
             AddFieldSheet(
                 existingField = state.fields[idx],
+                fieldId = state.fields[idx].id,
+                siblings = state.fields - state.fields[idx],
+                preview = viewModel::preview,
                 onDismiss = { editingFieldIndex = null },
                 onAdd = { field ->
-                    viewModel.updateField(idx, field)
-                    editingFieldIndex = null
+                    if (viewModel.updateField(idx, field)) editingFieldIndex = null
                 }
             )
         }
     }
+
+    state.blocked?.let { EditBlockedDialog(it, onDismiss = viewModel::dismissBlocked) }
 
     if (state.showTypeChangeWarning) {
         AlertDialog(
@@ -699,6 +714,7 @@ private fun IconPickerSheet(
 @Composable
 private fun FieldConfigCard(
     field: EventField,
+    formulaIsBroken: Boolean,
     index: Int,
     totalCount: Int,
     onEdit: () -> Unit,
@@ -723,7 +739,7 @@ private fun FieldConfigCard(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    LabelChip(field.type.displayName)
+                    LabelChip(if (field.isComputed) COMPUTED_LABEL else field.type.displayName)
                     if (field.isRequired) {
                         LabelChip(
                             "Required",
@@ -739,6 +755,7 @@ private fun FieldConfigCard(
                         )
                     }
                 }
+                FormulaStatus(field, formulaIsBroken)
             }
 
             Column {
@@ -762,15 +779,25 @@ private fun FieldConfigCard(
 @Composable
 private fun AddFieldSheet(
     existingField: EventField? = null,
+    fieldId: Long,
+    siblings: List<EventField>,
+    preview: suspend (EventField) -> PreviewResult,
     onDismiss: () -> Unit,
     onAdd: (EventField) -> Unit
 ) {
-    var name by remember { mutableStateOf(existingField?.name ?: "") }
-    var fieldType by remember { mutableStateOf(existingField?.type ?: FieldType.TEXT) }
-    var unit by remember { mutableStateOf(existingField?.unit ?: "") }
-    var isRequired by remember { mutableStateOf(existingField?.isRequired ?: false) }
-    var options by remember { mutableStateOf(existingField?.options?.joinToString("\n") ?: "") }
-    var nameError by remember { mutableStateOf<String?>(null) }
+    var name by rememberSaveable { mutableStateOf(existingField?.name ?: "") }
+    var fieldType by rememberSaveable { mutableStateOf(existingField?.type ?: FieldType.TEXT) }
+    var isComputed by rememberSaveable { mutableStateOf(existingField?.isComputed ?: false) }
+    var unit by rememberSaveable { mutableStateOf(existingField?.unit ?: "") }
+    var isRequired by rememberSaveable { mutableStateOf(existingField?.isRequired ?: false) }
+    var options by rememberSaveable { mutableStateOf(existingField?.options?.joinToString("\n") ?: "") }
+    var nameError by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val formula = rememberFormulaEditorState(existingField, siblings)
+    // A computed field is a Number field whose values come from a formula.
+    val draft = EventField(id = fieldId, name = name.trim(), type = FieldType.NUMERIC, unit = unit.trim())
+    val check = if (isComputed) formula.check(draft, siblings) else null
+    val isSavedField = fieldId > 0L
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -804,18 +831,33 @@ private fun AddFieldSheet(
 
                 Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                     SectionHeader("Field Type")
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LazyRow(
+                        state = rememberLazyListState(if (isComputed) FieldType.entries.size else 0),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         items(FieldType.entries) { type ->
                             FilterChip(
-                                selected = fieldType == type,
-                                onClick = { fieldType = type },
+                                selected = !isComputed && fieldType == type,
+                                onClick = { fieldType = type; isComputed = false },
+                                enabled = !isSavedField || !isComputed,
                                 label = { Text(type.displayName, style = MaterialTheme.typography.labelSmall) }
                             )
                         }
+                        item {
+                            FilterChip(
+                                selected = isComputed,
+                                onClick = { isComputed = true },
+                                enabled = !isSavedField || isComputed,
+                                label = { Text(COMPUTED_LABEL, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
                     }
+                    if (isSavedField) SavedFieldCaption()
                 }
 
-                if (fieldType == FieldType.NUMERIC) {
+                if (check != null) FormulaSection(formula, draft, siblings, check, preview)
+
+                if (isComputed || fieldType == FieldType.NUMERIC) {
                     OutlinedTextField(
                         value = unit,
                         onValueChange = { unit = it },
@@ -825,7 +867,9 @@ private fun AddFieldSheet(
                     )
                 }
 
-                if (fieldType == FieldType.CHOICE || fieldType == FieldType.MULTI_SELECT) {
+                if (isComputed) DecimalsRow(formula)
+
+                if (!isComputed && (fieldType == FieldType.CHOICE || fieldType == FieldType.MULTI_SELECT)) {
                     OutlinedTextField(
                         value = options,
                         onValueChange = { options = it },
@@ -836,13 +880,15 @@ private fun AddFieldSheet(
                     )
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Required field", style = MaterialTheme.typography.bodyLarge)
-                    Switch(checked = isRequired, onCheckedChange = { isRequired = it })
+                if (!isComputed) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Required field", style = MaterialTheme.typography.bodyLarge)
+                        Switch(checked = isRequired, onCheckedChange = { isRequired = it })
+                    }
                 }
 
                 Button(
@@ -851,9 +897,13 @@ private fun AddFieldSheet(
                             nameError = "Name is required"
                             return@Button
                         }
+                        if (check is FormulaCheck.Ok) {
+                            onAdd(draft.copy(computedSpecJson = check.computedSpecJson))
+                            return@Button
+                        }
                         onAdd(
                             EventField(
-                                id = existingField?.id ?: 0L,
+                                id = fieldId,
                                 name = name.trim(),
                                 type = fieldType,
                                 unit = unit.trim(),
@@ -861,10 +911,14 @@ private fun AddFieldSheet(
                                 options = if (fieldType == FieldType.CHOICE || fieldType == FieldType.MULTI_SELECT) {
                                     options.lines().map { it.trim() }.filter { it.isNotBlank() }
                                 } else emptyList(),
-                                computedSpecJson = existingField?.computedSpecJson
+                                // A formula on a field that is not a Number is ignored, but not lost.
+                                computedSpecJson = existingField
+                                    ?.takeIf { !it.isComputed && fieldType != FieldType.NUMERIC }
+                                    ?.computedSpecJson
                             )
                         )
                     },
+                    enabled = check !is FormulaCheck.Invalid,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(Sizing.cta)
