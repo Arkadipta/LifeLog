@@ -295,11 +295,11 @@ FND-01.
 None (P-17 decided).
 
 ### 11. Acceptance criteria
-- [ ] Schema JSON committed; migration test green; upgrade over real data verified on device.
-- [ ] `event_entries` and `event_types` schemas are byte-identical to before.
-- [ ] Every DAO operation is covered by a test, including the revision rule.
-- [ ] No hook-side operation deletes a link row.
-- [ ] No visible behaviour change.
+- [x] Schema JSON committed; migration test green; upgrade over real data verified on device.
+- [x] `event_entries` and `event_types` schemas are byte-identical to before.
+- [x] Every DAO operation is covered by a test, including the revision rule.
+- [x] No hook-side operation deletes a link row.
+- [x] No visible behaviour change.
 
 ---
 
