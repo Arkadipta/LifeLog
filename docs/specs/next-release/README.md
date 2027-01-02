@@ -242,7 +242,7 @@ honour the first; each spec's §7 says how):
 | **CF-02** | Evaluator and dependency resolution (pointwise) | CF-01 | none | ✅ 2027-01-02 |
 | **CF-03** | Computed-field persistence and model | FND-01 | `event_fields.computedSpecJson` (v3) | ✅ 2027-01-02 |
 | **CF-04** | Read-path integration | CF-02, CF-03 | none | ✅ 2027-01-02 |
-| **CF-05** | Validation and save-path support | CF-02, CF-03 | none | ⬜ |
+| **CF-05** | Validation and save-path support | CF-02, CF-03 | none | ✅ 2027-01-02 |
 | **CF-06** | Formula editor UI | CF-04, CF-05 | none | ⬜ |
 | **CF-07** | Display formatting and entry-form presentation | CF-04 | none | ⬜ |
 | **CF-08** | Cross-entry evaluation and expanding functions | CF-02 | none | ⬜ |

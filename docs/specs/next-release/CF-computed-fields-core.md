@@ -797,6 +797,29 @@ may be saved.
      FormulaText.remapIds(spec.source, remap)))` via `eventFieldDao.update`.
 - `CreateEventViewModel.hasChangedFieldTypes`: `field.id > 0L` (was `!= 0L`).
 
+**As built (2027-01-02)** — what the design above left open:
+- Both files report one error type, `FormulaError` (`ComputedFieldValidator.kt`).
+  `UnknownFunction`, `WrongArity` and `BadArgument` are not types of their own: they are
+  `Syntax(error)`, told apart by `error.kind`. The parser already words them as in the table
+  (`error.detail`), so separate types would only make the UI word them a second time.
+- `toStored` returns a `StoredResult`, whose `Error` has every name that could not be resolved.
+  `UnknownFieldName` and `AmbiguousFieldName` keep their position in the validator too.
+- `validate` takes formulas with names, ids or both. Syntax errors have their position in the
+  text as written. The limit of 1 000 characters applies to the stored text, since that is what
+  is evaluated: renaming a field cannot make a formula too long to edit.
+  `ExprParser.parse` has a `maxLength` parameter for this.
+- A formula that does not parse gives that one error (and `BadDecimals`, if it applies).
+- `Cycle.names` repeats the field at the end, ready to be joined with " → ". A field that only
+  *uses* a cycle has no error: the fields on the cycle have it. The same goes for a sibling
+  whose formula is broken or unreadable.
+- *For CF-06*: `allFields` has to hold the field being validated, under an id of its own. A
+  field that is still being created in the sheet therefore needs its temporary id before it is
+  validated, not when it is added. With id 0 in several fields, names resolve to the wrong one.
+- *For CF-06*: `saveEventType` does not validate. A temporary id of a field that is not in the
+  save stays in the stored formula; blocking the save while a formula has errors prevents that.
+- Accepted: replacing temporary ids can lengthen a formula that is within a few characters of
+  the limit past it. It is then stored, but has no values until it is shortened.
+
 ### 5. Data model / persistence changes
 None (uses CF-03's column). Invariant added: persisted sources contain only positive ids.
 
@@ -830,10 +853,10 @@ assertion uses CF-04 if present; otherwise assert on the stored source only.
 P-05 (Yes/No fields as inputs) — default: not allowed; `NotANumberField` covers it.
 
 ### 11. Acceptance criteria
-- [ ] Typing the brief's formula with names produces a stored source with ids, and the reverse.
-- [ ] Every error in the table is reachable and tested.
-- [ ] A formula referencing fields created in the same save persists with real ids (test, mutation-checked).
-- [ ] No persisted spec contains a negative id.
+- [x] Typing the brief's formula with names produces a stored source with ids, and the reverse.
+- [x] Every error in the table is reachable and tested.
+- [x] A formula referencing fields created in the same save persists with real ids (test, mutation-checked).
+- [x] No persisted spec contains a negative id.
 
 ---
 

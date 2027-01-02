@@ -11,6 +11,9 @@ import com.lifelog.app.data.db.dao.EventTypeDao
 import com.lifelog.app.data.db.entity.EventFieldEntity
 import com.lifelog.app.data.db.entity.EventTypeEntity
 import com.lifelog.app.domain.compute.ComputedFields
+import com.lifelog.app.domain.compute.ComputedSpecCodec
+import com.lifelog.app.domain.compute.FormulaText
+import com.lifelog.app.domain.compute.SpecState
 import com.lifelog.app.domain.model.EntryRow
 import com.lifelog.app.domain.model.EventEntry
 import com.lifelog.app.domain.model.EventField
@@ -110,6 +113,9 @@ class EventRepository @Inject constructor(
      *
      * Editing an existing event is a targeted write: it never touches columns the
      * editor does not own, such as `createdAt`, whatever [eventType] holds for them.
+     *
+     * A new field has id 0, or a negative id by which formulas in [eventType] can refer to it.
+     * It is stored under a generated id, and so are the references to it.
      */
     suspend fun saveEventType(eventType: EventType): Long = db.withTransaction {
         val id = if (eventType.id == 0L) {
@@ -127,11 +133,18 @@ class EventRepository @Inject constructor(
             eventType.id
         }
         eventFieldDao.deleteAllForEventType(id)
-        eventFieldDao.insertAll(
-            eventType.fields.mapIndexed { index, field ->
-                field.copy(eventTypeId = id, sortOrder = index).toEntity()
-            }
-        )
+        val fields = eventType.fields.mapIndexed { index, field ->
+            field.copy(id = maxOf(field.id, 0L), eventTypeId = id, sortOrder = index).toEntity()
+        }
+        val rowIds = eventFieldDao.insertAll(fields)
+        val newIds = eventType.fields.zip(rowIds) { field, rowId -> field.id to rowId }
+            .filter { (temporaryId, _) -> temporaryId < 0 }
+            .toMap()
+        if (newIds.isNotEmpty()) {
+            fields.zip(rowIds) { field, rowId -> field.copy(id = rowId) }
+                .mapNotNull { it.withFormulaIds(newIds) }
+                .forEach { eventFieldDao.update(it) }
+        }
         id
     }
 
@@ -334,6 +347,17 @@ class EventRepository @Inject constructor(
  */
 private fun List<EventFieldEntity>.groupByEventType(): Map<Long, List<EventField>> =
     groupBy { it.eventTypeId }.mapValues { (_, rows) -> rows.map { it.toDomain() } }
+
+/**
+ * This field with the references in its formula replaced as [newIds] says, or null if that
+ * changes nothing. A formula this version cannot read has no references it knows of.
+ */
+private fun EventFieldEntity.withFormulaIds(newIds: Map<Long, Long>): EventFieldEntity? {
+    val spec = (computedSpecJson?.let(ComputedSpecCodec::decode) as? SpecState.Readable)?.spec ?: return null
+    val source = FormulaText.remapIds(spec.source, newIds)
+    if (source == spec.source) return null
+    return copy(computedSpecJson = ComputedSpecCodec.encode(spec.copy(source = source)))
+}
 
 /** The computed fields of the one event these rows belong to, or null if it has none. */
 private fun List<EventFieldEntity>.compileComputed(): ComputedFields? =

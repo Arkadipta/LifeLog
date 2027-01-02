@@ -197,11 +197,11 @@ class CreateEventViewModel @Inject constructor(
 
     /**
      * True when at least one field that existed before this edit (matched by id)
-     * now has a different declared type. Brand-new fields (id == 0) are ignored.
+     * now has a different declared type. Brand-new fields (id <= 0) are ignored.
      */
     private fun hasChangedFieldTypes(): Boolean =
         _state.value.fields.any { field ->
-            field.id != 0L && originalFieldTypes[field.id].let { it != null && it != field.type }
+            field.id > 0L && originalFieldTypes[field.id].let { it != null && it != field.type }
         }
 
     private fun persist(existingId: Long) {

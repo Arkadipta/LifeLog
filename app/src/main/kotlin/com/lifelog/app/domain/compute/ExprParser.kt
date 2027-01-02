@@ -46,13 +46,14 @@ object ExprParser {
     const val MAX_LENGTH = 1_000
     const val MAX_DEPTH = 50
 
-    fun parse(source: String): ParseResult {
+    /** A stored formula can only be evaluated if it parses within [MAX_LENGTH]. */
+    fun parse(source: String, maxLength: Int = MAX_LENGTH): ParseResult {
         if (source.isBlank()) {
             return ParseResult.Error(ParseError(ParseErrorKind.EMPTY, 0, "Enter a formula."))
         }
-        if (source.length > MAX_LENGTH) {
-            val detail = "A formula can have at most $MAX_LENGTH characters."
-            return ParseResult.Error(ParseError(ParseErrorKind.TOO_LONG, MAX_LENGTH, detail))
+        if (source.length > maxLength) {
+            val detail = "A formula can have at most $maxLength characters."
+            return ParseResult.Error(ParseError(ParseErrorKind.TOO_LONG, maxLength, detail))
         }
         val tokens = when (val lexed = ExprLexer.tokenize(source)) {
             is LexResult.Error -> return ParseResult.Error(lexed.error)
