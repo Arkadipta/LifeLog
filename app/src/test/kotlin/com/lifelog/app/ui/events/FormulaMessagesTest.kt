@@ -51,16 +51,18 @@ class FormulaMessagesTest {
     fun preview() {
         val now = System.currentTimeMillis()
         val date = now.toShortDisplayDate()
-        assertEquals("Latest entry ($date): 0.0123 %", PreviewResult.Value(now, 0.0123).message("%"))
-        assertEquals("Latest entry ($date): 3", PreviewResult.Value(now, 3.0).message(""))
-        assertEquals("Preview appears once this event has entries", PreviewResult.NoEntries.message("%"))
-        assertEquals("No value for the latest entry", PreviewResult.Missing(emptyList()).message("%"))
+        val value = PreviewResult.Value(now, 0.01234567)
+        assertEquals("Latest entry ($date): 0.0123457 %", value.message("%", null))
+        assertEquals("Latest entry ($date): 0.01 %", value.message("%", 2))
+        assertEquals("Latest entry ($date): 3", PreviewResult.Value(now, 3.0).message("", null))
+        assertEquals("Preview appears once this event has entries", PreviewResult.NoEntries.message("%", null))
+        assertEquals("No value for the latest entry", PreviewResult.Missing(emptyList()).message("%", null))
         assertEquals(
-            "No value for the latest entry (PORT2 is empty)", PreviewResult.Missing(listOf("PORT2")).message("%")
+            "No value for the latest entry (PORT2 is empty)", PreviewResult.Missing(listOf("PORT2")).message("%", null)
         )
         assertEquals(
             "No value for the latest entry (PORT1 and PORT2 are empty)",
-            PreviewResult.Missing(listOf("PORT1", "PORT2")).message("%")
+            PreviewResult.Missing(listOf("PORT1", "PORT2")).message("%", null)
         )
     }
 }

@@ -1127,8 +1127,10 @@ in the entry form — through one shared formatter.
 - entered values: exactly as today (`displayString()`);
 - computed values with `decimals = n`: fixed-point, `n` digits, half-even, trailing zeros kept;
 - computed values with `decimals = null`: six significant digits, half-even, trailing zeros
-  trimmed, whole numbers without a decimal point; magnitudes ≥ 1e15 or (non-zero) < 1e-9 fall
-  back to `Double.toString()`;
+  trimmed, whole numbers without a decimal point. Digits before the decimal point are never
+  rounded off: `1234567` stays `1234567`, and `1234567.89` shows `1234568`;
+- magnitudes ≥ 1e15 fall back to `Double.toString()`, as do (non-zero) ones < 1e-9 when
+  `decimals = null`;
 - `.` as the decimal separator, like every number in the app;
 - the unit is appended for numeric values when the field has one, as today.
 - A field's `decimals` is resolved once per field list, not once per value.
@@ -1169,6 +1171,24 @@ form (same `EntryFormSheet`).
 - `FieldInput`: `if (field.isComputed) ComputedFieldRow(field, value)` before the `when`.
 - `missingRequiredFieldIds`: add `&& !it.isComputed`.
 
+**As built (2027-01-02)** — what the design above left open or had differently:
+- Two rules in §3 were corrected. Rounding to six significant digits would have shown a sum of
+  `1234567` as `1234570`, so digits before the decimal point are kept. And the fallback for
+  magnitudes ≥ 1e15 also applies with chosen decimals: `1e300` at two decimals is 301 digits long.
+- The widget's formatter was no longer `widgetFieldValue`: ADH-03 had moved it to
+  `WidgetRowBudget.displayValue`, which is what was deleted.
+- `display(field, value, decimals)` takes the field's decimals, from `decimalsFor(fields)`, which
+  leaves out fields on automatic. `displayComputed` is the same for a bare number, for the formula
+  editor's preview. An entry card resolves the decimals once per field list it is given.
+- The compiled formulas are in `EntryFormState` rather than the view model, set with the event
+  (`withEventType`) and used by `withFieldValue`, so the two cannot get out of step.
+  `shownValue(field)` is what a row shows. *For CF-08*: the ids of history-dependent fields can be
+  read from `state.computedFields`.
+- Event Detail's search is `List<EventEntry>.matching`. It matches the unit too, since that is
+  shown; digits that are rounded away no longer match.
+- TalkBack reads the "ƒ" as "Computed".
+- P-27 was built on its default (half-even): `ROUNDING` in `FieldValueFormat`.
+
 ### 5. Data model / persistence changes
 None.
 
@@ -1207,8 +1227,8 @@ a `round(x, 2)` field will see different last digits at exact ties. The alternat
 `FieldValueFormatTest`.
 
 ### 11. Acceptance criteria
-- [ ] One formatter; `fieldDisplayValue` and `widgetFieldValue` are gone.
-- [ ] The brief's value displays as `0.0123456` (Auto) or to the chosen decimals — never as a 17-digit double.
-- [ ] The entry form shows computed fields read-only and live, and they never block saving.
-- [ ] Search in Event Detail matches displayed values.
-- [ ] CSV export output is byte-identical to before for entered fields.
+- [x] One formatter; `fieldDisplayValue` and `widgetFieldValue` are gone.
+- [x] The brief's value displays rounded (`0.012345678901234567` as `0.0123457` on Auto) or to the chosen decimals — never as a 17-digit double.
+- [x] The entry form shows computed fields read-only and live, and they never block saving.
+- [x] Search in Event Detail matches displayed values.
+- [x] CSV export output is byte-identical to before for entered fields.

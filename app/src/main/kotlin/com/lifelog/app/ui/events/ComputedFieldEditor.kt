@@ -57,6 +57,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.lifelog.app.domain.compute.ComputedSpecCodec
+import com.lifelog.app.domain.FieldValueFormat
 import com.lifelog.app.domain.compute.FormulaCheck
 import com.lifelog.app.domain.compute.FormulaEdits
 import com.lifelog.app.domain.compute.FormulaError
@@ -68,7 +69,6 @@ import com.lifelog.app.domain.compute.PreviewResult
 import com.lifelog.app.domain.compute.SpecState
 import com.lifelog.app.domain.compute.Suggestion
 import com.lifelog.app.domain.model.EventField
-import com.lifelog.app.domain.model.FieldValue
 import com.lifelog.app.domain.model.isComputed
 import com.lifelog.app.ui.components.SectionHeader
 import com.lifelog.app.ui.components.SheetHeader
@@ -223,7 +223,7 @@ private fun FormulaInput(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            FormulaMessage(field, check, preview)
+            FormulaMessage(field, state.decimals, check, preview)
         }
         FilledTonalButton(
             onClick = {
@@ -272,6 +272,7 @@ private fun SuggestionStrip(items: List<Suggestion>, onPick: (Suggestion) -> Uni
 @Composable
 private fun FormulaMessage(
     field: EventField,
+    decimals: Int?,
     check: FormulaCheck,
     preview: suspend (EventField) -> PreviewResult
 ) {
@@ -281,7 +282,7 @@ private fun FormulaMessage(
     }
     val error = (check as? FormulaCheck.Invalid)?.error
     Text(
-        error?.message() ?: result?.message(field.unit).orEmpty(),
+        error?.message() ?: result?.message(field.unit, decimals).orEmpty(),
         style = MaterialTheme.typography.bodySmall,
         color = if (error == null || error == FormulaError.EmptyFormula) MaterialTheme.colorScheme.onSurfaceVariant
         else MaterialTheme.colorScheme.error
@@ -447,12 +448,10 @@ internal fun FormulaError.message(): String = when (this) {
     FormulaError.BadDecimals -> "Decimals must be between 0 and 10."
 }
 
-internal fun PreviewResult.message(unit: String): String = when (this) {
+internal fun PreviewResult.message(unit: String, decimals: Int?): String = when (this) {
     PreviewResult.NoEntries -> "Preview appears once this event has entries"
-    is PreviewResult.Value -> {
-        val shown = listOf(FieldValue.Numeric(value).displayString(), unit).filter { it.isNotBlank() }
-        "Latest entry (${createdAt.toShortDisplayDate()}): ${shown.joinToString(" ")}"
-    }
+    is PreviewResult.Value ->
+        "Latest entry (${createdAt.toShortDisplayDate()}): ${FieldValueFormat.displayComputed(value, unit, decimals)}"
     is PreviewResult.Missing -> when (emptyFields.size) {
         0 -> "No value for the latest entry"
         1 -> "No value for the latest entry (${emptyFields.single()} is empty)"

@@ -119,6 +119,14 @@ class WidgetRowBudgetTest {
     }
 
     @Test
+    fun `a computed value is rounded as its formula says`() {
+        val computed = fields(1).single().copy(computedSpecJson = """{"version":1,"source":"1/3","decimals":2}""")
+        val entry = entries(1).single().copy(fieldValues = mapOf(1L to FieldValue.Numeric(1.0 / 3)))
+        val result = WidgetRowBudget.fit(listOf(entry), mapOf(1L to listOf(computed)), 2, namesEvent = true)
+        assertEquals(listOf(WidgetFieldLine("Field 0", "0.33 kg")), result.rows.single().lines)
+    }
+
+    @Test
     fun `text is shortened only beyond the limit`() {
         val exact = "x".repeat(WidgetRowBudget.MAX_TEXT_LENGTH)
         assertEquals(exact, WidgetRowBudget.shorten(exact))

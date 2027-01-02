@@ -244,7 +244,7 @@ honour the first; each spec's §7 says how):
 | **CF-04** | Read-path integration | CF-02, CF-03 | none | ✅ 2027-01-02 |
 | **CF-05** | Validation and save-path support | CF-02, CF-03 | none | ✅ 2027-01-02 |
 | **CF-06** | Formula editor UI | CF-04, CF-05 | none | ✅ 2027-01-02 |
-| **CF-07** | Display formatting and entry-form presentation | CF-04 | none | ⬜ |
+| **CF-07** | Display formatting and entry-form presentation | CF-04 | none | ✅ 2027-01-02 |
 | **CF-08** | Cross-entry evaluation and expanding functions | CF-02 | none | ⬜ |
 | **CF-09** | Rolling count-window functions | CF-08 | none | ⬜ |
 | **CF-10** | Time-based window functions | CF-09 | none | ⬜ |
@@ -488,7 +488,7 @@ P-29 is a new default introduced by the revision.
 | **P-23** | Calendar sync: the default length of a new calendar event, before the user picks one. | 30 minutes; presets 5, 10, 15, 30 min, 1 h, 2 h, 6 h, 1 day; custom from 1 minute to 7 days. | CAL-05 |
 | **P-24** | Calendar sync: which fields may supply the title. | Entered Text, Number, Single-choice and Multi-select fields; not Yes/No, not computed. Falls back to the event's name when empty. | CAL-05 |
 | **P-25** | Calendar sync: four things proposed in the viability review and applied without a separate question — events are marked **Free**; each carries a hidden **stamp** naming LifeLog and the entry; history-dependent computed values are **left out** of descriptions; deleting a LifeLog event **deletes its calendar events**. | As stated. | CAL-02, CAL-03, CAL-04 |
-| **P-27** | How a displayed computed value rounds at an exact tie. | Half-even (`0.125` → `0.12` at two decimals), as CF-07 was written. Alternative: half-up, matching the `round()` function. | CF-07 |
+| **P-27** | How a displayed computed value rounds at an exact tie. | Half-even (`0.125` → `0.12` at two decimals), as CF-07 was written. Alternative: half-up, matching the `round()` function. *CF-07 was built on the default; changing it is one constant in `FieldValueFormat`.* | CF-07 |
 | **P-29** | A reminder linked to an archived event. | Cannot be switched on until the event is unarchived (list switch and editor both). Alternative: leave it switchable; it rings as a plain notification and its "Add entry" answers "This event is archived". | ARC-03 |
 | **P-30** | What the Timeline widget does when its entries do not all fit in one update. | Fewer rows, each with all its fields, then "Show more in app". Alternative: up to 50 rows with only the first few fields of each. | ADH-03 |
 

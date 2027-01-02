@@ -2,7 +2,6 @@ package com.lifelog.app.domain
 
 import com.lifelog.app.domain.model.EventEntry
 import com.lifelog.app.domain.model.EventField
-import com.lifelog.app.domain.model.FieldValue
 import java.text.BreakIterator
 
 /** One entry as the Timeline widget draws it, every text already shortened. */
@@ -67,11 +66,16 @@ object WidgetRowBudget {
         namesEvent: Boolean,
         maxBytes: Int = MAX_UPDATE_BYTES
     ): WidgetRows {
+        val decimalsByType = fieldsByType.mapValues { FieldValueFormat.decimalsFor(it.value) }
         var used = FRAME_BYTES * copies
         var linesLeftOut = false
         val rows = mutableListOf<WidgetRow>()
         for (entry in entries) {
-            val lines = fieldLines(entry, fieldsByType[entry.eventTypeId].orEmpty())
+            val lines = fieldLines(
+                entry,
+                fieldsByType[entry.eventTypeId].orEmpty(),
+                decimalsByType[entry.eventTypeId].orEmpty()
+            )
             val row = WidgetRow(entry.shortened(), lines.take(MAX_LINES))
             used += estimatedBytes(row, namesEvent) * copies
             if (used > maxBytes && rows.isNotEmpty()) break
@@ -81,18 +85,16 @@ object WidgetRowBudget {
         return WidgetRows(rows, hasMore = linesLeftOut || rows.size < entries.size)
     }
 
-    private fun fieldLines(entry: EventEntry, fields: List<EventField>): List<WidgetFieldLine> =
+    private fun fieldLines(
+        entry: EventEntry,
+        fields: List<EventField>,
+        decimals: Map<Long, Int>
+    ): List<WidgetFieldLine> =
         fields.mapNotNull { field ->
             entry.fieldValues[field.id]?.let { value ->
-                WidgetFieldLine(shorten(field.name), shorten(displayValue(field, value)))
+                WidgetFieldLine(shorten(field.name), shorten(FieldValueFormat.display(field, value, decimals[field.id])))
             }
         }
-
-    /** Field value with its unit appended for numeric fields ("120 mmHg"). */
-    private fun displayValue(field: EventField, value: FieldValue): String {
-        val display = value.displayString()
-        return if (value is FieldValue.Numeric && field.unit.isNotBlank()) "$display ${field.unit}" else display
-    }
 
     private fun EventEntry.shortened(): EventEntry = copy(
         eventTypeName = shorten(eventTypeName),

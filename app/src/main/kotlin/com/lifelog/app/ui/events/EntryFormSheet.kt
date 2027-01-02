@@ -148,7 +148,7 @@ fun EntryFormSheet(
                 state.eventType?.fields?.forEach { field ->
                     FieldInput(
                         field = field,
-                        value = state.fieldValues[field.id],
+                        value = state.shownValue(field),
                         onValueChange = { value -> viewModel.setFieldValue(field.id, value) },
                         onAddOption = { option -> viewModel.addFieldOption(field.id, option) },
                         modifier = Modifier.fillMaxWidth(),

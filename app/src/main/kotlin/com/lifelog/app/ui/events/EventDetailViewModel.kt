@@ -11,7 +11,9 @@ import com.lifelog.app.domain.ChartDataProcessor
 import com.lifelog.app.domain.model.ChartConfig
 import com.lifelog.app.domain.model.ChartData
 import com.lifelog.app.domain.EntryQueryEngine
+import com.lifelog.app.domain.FieldValueFormat
 import com.lifelog.app.domain.model.EventEntry
+import com.lifelog.app.domain.model.EventField
 import com.lifelog.app.domain.model.EventType
 import com.lifelog.app.domain.model.StoredChartConfig
 import com.lifelog.app.domain.query.EntryQuery
@@ -38,6 +40,24 @@ internal fun archivedMessage(eventName: String, remindersTurnedOff: Int): String
     when {
         remindersTurnedOff == 1 -> append(" · 1 reminder turned off")
         remindersTurnedOff > 1 -> append(" · $remindersTurnedOff reminders turned off")
+    }
+}
+
+/**
+ * The entries with [query] in their note or in a value as it is shown, unit included. A value
+ * of a field that is not among [fields], such as a deleted one, is matched without its unit.
+ */
+internal fun List<EventEntry>.matching(query: String, fields: List<EventField>): List<EventEntry> {
+    if (query.isBlank()) return this
+    val fieldsById = fields.associateBy { it.id }
+    val decimals = FieldValueFormat.decimalsFor(fields)
+    return filter { entry ->
+        entry.note.contains(query, ignoreCase = true) ||
+            entry.fieldValues.any { (id, value) ->
+                val shown = fieldsById[id]?.let { FieldValueFormat.display(it, value, decimals[id]) }
+                    ?: value.displayString()
+                shown.contains(query, ignoreCase = true)
+            }
     }
 }
 
@@ -89,16 +109,14 @@ class EventDetailViewModel @Inject constructor(
      * would otherwise run all three.
      */
     val entryList: StateFlow<EntryListModel> = combine(
-        _allEntries, _searchQuery, _entryQuery
-    ) { all, q, query ->
-        val searched = if (q.isBlank()) all
-        else all.filter { entry ->
-            entry.note.contains(q, ignoreCase = true) ||
-            entry.fieldValues.values.any { it.displayString().contains(q, ignoreCase = true) }
-        }
+        _allEntries,
+        eventType.filterNotNull().map { it.fields }.distinctUntilChanged(),
+        _searchQuery,
+        _entryQuery
+    ) { all, fields, q, query ->
         val sortField = query.sort?.field
         entryListModel(
-            rows = EntryQueryEngine.apply(searched, query),
+            rows = EntryQueryEngine.apply(all.matching(q, fields), query),
             groupByDate = sortField == null || sortField is SortField.Timestamp
         )
     }.flowOn(Dispatchers.Default)
