@@ -27,6 +27,10 @@ interface EventEntryDao {
     @Query("SELECT * FROM event_entries WHERE id = :id")
     suspend fun getById(id: Long): EventEntryEntity?
 
+    /** Ids with no entry are absent from the result. SQLite limits bound arguments, so pass at most 50 ids. */
+    @Query("SELECT * FROM event_entries WHERE id IN (:ids)")
+    suspend fun getByIds(ids: List<Long>): List<EventEntryEntity>
+
     /** The newest [limit] entries of active events: archived events are left out before the limit applies. */
     @Query(
         """

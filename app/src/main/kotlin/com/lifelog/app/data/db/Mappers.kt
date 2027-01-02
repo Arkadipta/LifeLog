@@ -1,10 +1,12 @@
 package com.lifelog.app.data.db
 
+import com.lifelog.app.data.db.entity.CalendarLinkEntity
 import com.lifelog.app.data.db.entity.ChartConfigEntity
 import com.lifelog.app.data.db.entity.EventEntryEntity
 import com.lifelog.app.data.db.entity.EventFieldEntity
 import com.lifelog.app.data.db.entity.EventTypeEntity
 import com.lifelog.app.data.db.entity.ReminderEntity
+import com.lifelog.app.domain.calendar.LinkState
 import com.lifelog.app.domain.compute.ComputedFields
 import com.lifelog.app.domain.model.ChartConfig
 import com.lifelog.app.domain.model.DeliveryType
@@ -314,3 +316,7 @@ fun ChartConfig.toEntity() = ChartConfigEntity(
     sortOrder = sortOrder,
     createdAt = createdAt
 )
+
+/** PENDING is the safe reading of a state that cannot be read: the calendar event is pushed again. */
+val CalendarLinkEntity.linkState: LinkState
+    get() = runCatching { LinkState.valueOf(state) }.getOrDefault(LinkState.PENDING)

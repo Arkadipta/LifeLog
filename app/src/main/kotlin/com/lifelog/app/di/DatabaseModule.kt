@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Room
 import com.lifelog.app.data.db.ALL_MIGRATIONS
 import com.lifelog.app.data.db.LifeLogDatabase
+import com.lifelog.app.data.db.dao.CalendarLinkDao
+import com.lifelog.app.data.db.dao.CalendarSyncConfigDao
 import com.lifelog.app.data.db.dao.ChartConfigDao
 import com.lifelog.app.data.db.dao.EventEntryDao
 import com.lifelog.app.data.db.dao.EventFieldDao
@@ -32,4 +34,6 @@ object DatabaseModule {
     @Provides fun provideEventEntryDao(db: LifeLogDatabase): EventEntryDao = db.eventEntryDao()
     @Provides fun provideReminderDao(db: LifeLogDatabase): ReminderDao = db.reminderDao()
     @Provides fun provideChartConfigDao(db: LifeLogDatabase): ChartConfigDao = db.chartConfigDao()
+    @Provides fun provideCalendarSyncConfigDao(db: LifeLogDatabase): CalendarSyncConfigDao = db.calendarSyncConfigDao()
+    @Provides fun provideCalendarLinkDao(db: LifeLogDatabase): CalendarLinkDao = db.calendarLinkDao()
 }

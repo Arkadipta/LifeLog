@@ -89,6 +89,24 @@ class MigrationTest {
     }
 
     @Test
+    fun migration3To4_addsEmptyCalendarTables_andChangesNothingElse() {
+        val before = helper.createDatabase(DB, 3).use { db ->
+            seedV1(db)
+            db.execSQL("UPDATE event_types SET archivedAt = 4000 WHERE id = 1")
+            db.execSQL("UPDATE event_fields SET computedSpecJson = '{\"version\":1}' WHERE id = 1")
+            db.dumpSeededTables()
+        }
+
+        helper.runMigrationsAndValidate(DB, 4, true, *ALL_MIGRATIONS).use { db ->
+            assertEquals(before, db.dumpSeededTables())
+            for (table in listOf("calendar_sync_configs", "calendar_links")) {
+                val rows = db.query("SELECT COUNT(*) FROM `$table`").use { c -> c.moveToFirst(); c.getInt(0) }
+                assertEquals(table, 0, rows)
+            }
+        }
+    }
+
+    @Test
     fun registryIsContiguous() {
         assertEquals(
             (1 until LifeLogDatabase.SCHEMA_VERSION).map { it to it + 1 },

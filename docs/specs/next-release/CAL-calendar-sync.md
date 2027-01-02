@@ -131,7 +131,7 @@ events are marked **Free**; every event is **stamped** as LifeLog's; links are w
 | File | Spec | Contents |
 |---|---|---|
 | `data/db/entity/CalendarSyncConfigEntity.kt`, `CalendarLinkEntity.kt`; `data/db/dao/CalendarSyncConfigDao.kt`, `CalendarLinkDao.kt` | CAL-01 | tables and queries |
-| `domain/calendar/CalendarModels.kt` | CAL-02 | `DeviceCalendar`, `EventContent`, `StoredEvent`, `CalendarOp`, `LinkState` |
+| `domain/calendar/CalendarModels.kt` | CAL-01 (`LinkState`), CAL-02 (the rest) | `LinkState`, `DeviceCalendar`, `EventContent`, `StoredEvent`, `CalendarOp` |
 | `domain/calendar/CalendarEventMapper.kt` | CAL-02 | entry → `EventContent` (pure) |
 | `domain/calendar/CalendarSyncPlanner.kt` | CAL-02 | the insert / update / re-create / delete decision (pure) |
 | `calendar/CalendarStore.kt`, `calendar/AndroidCalendarStore.kt` | CAL-02 | the only code that touches `ContentResolver` |
@@ -220,7 +220,7 @@ No behaviour changes.
   - `reviveForEventType(eventTypeId)` — `PENDING_DELETE` → `PENDING`, `revision + 1`, for
     links whose entry still exists (sync turned on again before a "Remove" finished);
   - `addPendingForUnlinkedEntries(eventTypeId)` —
-    `INSERT INTO calendar_links (entryId, eventTypeId, state) SELECT id, eventTypeId, 'PENDING' FROM event_entries WHERE eventTypeId = :id AND id NOT IN (SELECT entryId FROM calendar_links)`;
+    `INSERT INTO calendar_links (entryId, eventTypeId, state, revision) SELECT id, eventTypeId, 'PENDING', 0 FROM event_entries WHERE eventTypeId = :id AND id NOT IN (SELECT entryId FROM calendar_links)`;
   - `markSynced(entryId, calEventId, calCalendarId, expectedRevision): Int` —
     `UPDATE … SET state = 'SYNCED', calEventId = …, calCalendarId = … WHERE entryId = :entryId
     AND revision = :expectedRevision AND state IN ('PENDING', 'STALE')`; returns the number of
@@ -236,6 +236,22 @@ No behaviour changes.
 - Migration (take `SCHEMA_VERSION + 1`): two `CREATE TABLE` and two `CREATE INDEX` statements,
   **copied from the `createSql` of the exported schema JSON** after the entities compile, so
   the migrated schema is exactly what Room expects.
+
+**As built (2027-01-02)** — what the design above left open:
+- *Correction:* `addPendingForUnlinkedEntries` was written here without `revision`. The column
+  is NOT NULL and has no default, so that insert would have failed. It now writes 0.
+- The schema is version 4.
+- `LinkState` lives in `domain/calendar/CalendarModels.kt`, which CAL-02 was to create; CAL-02
+  adds the other models to it. The entity stores the state as text, like every other enum
+  column. Read it through `CalendarLinkEntity.linkState` (`data/db/Mappers.kt`), never as text.
+- An unknown `state` counts as `PENDING` inside the queries too: `getBatch`, `observeCount` and
+  `markSynced`. Decoding alone was not enough. The drain would never have selected such a link,
+  or would have pushed it on every drain without being able to record the result.
+- As a consequence those queries do not use the index on `state`; they scan the table. Measured
+  on the development Mac, a count over 20 000 links took 1.5 ms. The index is kept as specified.
+- `getBatch` and `observeCount` take a `Set<LinkState>`. `expectedRevision` is an `Int`.
+- `bumpToPending` and `insertPending` are the two halves of `markPending` and are public only
+  because Room requires it. Call `markPending`.
 
 ### 5. Data model / persistence changes
 | Change | Detail |
